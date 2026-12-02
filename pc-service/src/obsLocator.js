@@ -5,10 +5,11 @@ import { DATA_DIR } from './paths.js';
 
 const SAVED_PATH_FILE = join(DATA_DIR, 'obs-path.txt');
 const EXE = 'obs64.exe';
+export const OBS_REGISTRY_KEY = 'HKLM\\SOFTWARE\\OBS Studio';
 
 function fromRegistry() {
   return new Promise((resolve) => {
-    execFile('reg', ['query', 'HKLM\SOFTWARE\OBS Studio', '/ve'], { windowsHide: true }, (err, out) => {
+    execFile('reg', ['query', OBS_REGISTRY_KEY, '/ve'], { windowsHide: true }, (err, out) => {
       const dir = !err && /REG_SZ\s+(.+)/.exec(out)?.[1]?.trim();
       resolve(dir ? join(dir, 'bin', '64bit', EXE) : null);
     });
