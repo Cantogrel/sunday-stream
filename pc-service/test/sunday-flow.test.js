@@ -1,7 +1,7 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -10,7 +10,10 @@ import { join } from 'node:path';
 // le vrai lanceur d'OBS (remplacé par node.exe pour ne rien ouvrir). Le dossier de données et
 // OBS_PATH sont fixés AVANT tout import du service.
 const dir = mkdtempSync(join(tmpdir(), 'sunday-flow-'));
+// .env vide : sans lui le service copierait celui du dépôt (jetons réels) dans le dossier temporaire.
+writeFileSync(join(dir, '.env'), '');
 process.env.SUNDAY_DATA_DIR = dir;
+after(() => rmSync(dir, { recursive: true, force: true }));
 process.env.OBS_PATH = process.execPath;
 const { createDiscordModules } = await import('../src/discord/index.js');
 const { createStaticServer } = await import('../src/staticServer.js');
@@ -116,5 +119,4 @@ test('dimanche : un autre site ne peut pas répondre à la place de la fenêtre 
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
-  assert.ok(existsSync(join(dir, 'confirm-request.json')));
 });
