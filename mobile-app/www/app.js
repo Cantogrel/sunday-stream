@@ -148,6 +148,9 @@ function connect() {
 
   const url = `ws://${app.settings.host}:${app.settings.port}`;
   log('[connexion] tentative vers ' + url);
+  // Les commandes encore en attente appartiennent à l'ancienne connexion (fermée puis remplacée
+  // tout de suite, ex. « Reconnecter ») : sans réponse possible, on les échoue ici aussi.
+  failPendingCommands();
   const ws = new WebSocket(url);
   app.ws = ws;
 
@@ -157,9 +160,7 @@ function connect() {
     if (app.ws !== ws) return; // ancienne connexion remplacée : ne rien défaire
     setConnected(false);
     log(`[connexion] fermée (code=${e.code} ${e.reason || ''})`);
-    // Les commandes en attente n'auront jamais de réponse : on les échoue (sinon « Chargement… » reste bloqué).
-    for (const p of app.pending.values()) p.reject(new Error('connexion perdue'));
-    app.pending.clear();
+    failPendingCommands();
     // 4003 : token refusé (jumelage révoqué sur le PC, ou PC réinitialisé).
     // Réessayer en boucle n'y changerait rien.
     if (e.code === 4003 && !app.manualDisconnect) {
@@ -262,6 +263,12 @@ function handleMessage(msg) {
     default:
       log('[msg] ' + JSON.stringify(msg));
   }
+}
+
+// Les commandes en attente n'auront jamais de réponse : on les échoue (sinon « Chargement… » reste bloqué).
+function failPendingCommands() {
+  for (const p of app.pending.values()) p.reject(new Error('connexion perdue'));
+  app.pending.clear();
 }
 
 function cmd(action, payload = {}) {
