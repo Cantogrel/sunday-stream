@@ -1050,6 +1050,33 @@ async function probeHello(host, port, timeoutMs = 900) {
   }
 }
 
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+// Preuve d'identité : /hello?nonce=… renvoie un HMAC-SHA256 du nonce par téléphone jumelé, clé = empreinte
+// SHA-256 (hex) du token (voir pc-service/src/devices.js helloProof). Un PC ancien (sans `proofs`) ou un
+// téléphone pas encore jumelé / sans crypto.subtle : on ne peut rien vérifier, on accepte comme avant.
+async function verifyPcIdentity(pc) {
+  const token = app.settings.token;
+  if (!token || !window.crypto?.subtle) return true;
+  const nonce = hex(crypto.getRandomValues(new Uint8Array(16)));
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 2000);
+  try {
+    const res = await fetch(`http://${pc.host}:${pc.port}/hello?nonce=${nonce}`, { signal: ctl.signal, cache: 'no-store' });
+    const info = await res.json();
+    if (!Array.isArray(info.proofs)) return true;
+    const enc = new TextEncoder();
+    const tokenHash = hex(await crypto.subtle.digest('SHA-256', enc.encode(token)));
+    const key = await crypto.subtle.importKey('raw', enc.encode(tokenHash), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const expected = hex(await crypto.subtle.sign('HMAC', key, enc.encode(nonce)));
+    return info.proofs.includes(expected);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // mDNS natif (plugin Discovery) : marche même si le sous-réseau a changé.
 async function discoverViaMdns() {
   if (!isNative() || !window.Capacitor.Plugins.Discovery) return [];
@@ -1100,6 +1127,13 @@ async function rediscover({ manual = false } = {}) {
     if (!pc) {
       log('[découverte] PC introuvable');
       if (manual) toast('PC introuvable sur le réseau : est-il allumé, sur le même Wi-Fi ?');
+      return;
+    }
+    // Le PC retrouvé doit prouver qu'il connaît notre token : un autre appareil du réseau ne peut pas
+    // se faire passer pour lui (il recevrait le token à l'authentification).
+    if (!(await verifyPcIdentity(pc))) {
+      log(`[découverte] ${pc.host}:${pc.port} ne prouve pas être le PC jumelé — ignoré`);
+      if (manual) toast('Un appareil répond mais ce n\'est pas ton PC jumelé : ignoré.');
       return;
     }
     log(`[découverte] PC retrouvé: ${pc.host}:${pc.port}`);
@@ -1317,7 +1351,14 @@ const MIC_RETRY_MAX_MS = 15000;
 // (WebSocket reconnecté, état WebRTC failed/disconnected, micro coupé par le
 // système, plus aucun octet envoyé, flux « stalled » signalé par le PC) relance
 // la session toute seule, avec un délai croissant.
-async function openMicSession({ silent = false } = {}) {
+// Une seule ouverture à la fois : un 2e appel pendant que le 1er est en cours (relance automatique +
+// « welcome » du PC) reçoit le même résultat au lieu d'écraser app.mic.pc / app.mic.stream sans les fermer.
+function openMicSession(opts = {}) {
+  app.mic.opening ??= openMicSessionOnce(opts).finally(() => { app.mic.opening = null; });
+  return app.mic.opening;
+}
+
+async function openMicSessionOnce({ silent = false } = {}) {
   if (!wsOpen()) { if (!silent) toast('Connecte-toi au service d\'abord'); return false; }
   if (!window.isSecureContext) {
     log('[micro] origine non sécurisée — getUserMedia sera indisponible avant empaquetage Capacitor.');

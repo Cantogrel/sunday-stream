@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { config } from './config.js';
 import { getLanAddress } from './lanAddress.js';
+import { NONCE_RE } from './devices.js';
 import { PROTOCOL } from './version.js';
 
 const SERVICE_ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
@@ -166,8 +167,12 @@ export function createStaticServer({ getStatus, getDiagnostics, setup, launchObs
       return res.end();
     }
     if (urlPath === '/hello' && req.method === 'GET') {
+      // `?nonce=…` : le téléphone demande une preuve que ce PC connaît son token (voir devices.js helloProof).
+      // Sans nonce (anciennes apps), la réponse reste identique : le contrat Android v1 est inchangé.
+      const nonce = new URL(req.url, 'http://x').searchParams.get('nonce');
+      const proofs = nonce && NONCE_RE.test(nonce) ? devices.proofs(nonce, config.localWs.token) : undefined;
       res.writeHead(200, { ...CORS, 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ app: 'couch-stream', id: identity.id, name: identity.name, version: service.version, protocol: PROTOCOL, port: config.localWs.port }));
+      return res.end(JSON.stringify({ app: 'couch-stream', id: identity.id, name: identity.name, version: service.version, protocol: PROTOCOL, port: config.localWs.port, ...(proofs && { proofs }) }));
     }
     if (urlPath === '/api/pair' && req.method === 'POST') {
       let result = null;

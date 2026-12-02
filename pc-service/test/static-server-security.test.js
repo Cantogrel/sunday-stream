@@ -73,3 +73,27 @@ test('les pages servies portent une CSP anti-intégration et nosniff', async () 
     assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
   });
 });
+
+test('/hello : preuve d\'identité par nonce, réponse inchangée sans nonce', async () => {
+  const { createHash, createHmac } = await import('node:crypto');
+  const { config } = await import('../src/config.js');
+  const token = 'tok-appareil-1';
+  const tokenHash = createHash('sha256').update(token).digest('hex');
+  let server;
+  const devices = { proofs: (nonce, shared) => [tokenHash, createHash('sha256').update(shared).digest('hex')].map((k) => createHmac('sha256', k).update(nonce).digest('hex')) };
+  server = (await import('../src/staticServer.js')).createStaticServer({ identity: { id: 'x', name: 'x' }, service: { version: 't' }, devices, getStatus: () => ({}) });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const plain = await (await fetch(`${base}/hello`)).json();
+    assert.equal(plain.app, 'couch-stream');
+    assert.equal(plain.proofs, undefined);
+    const nonce = 'a'.repeat(32);
+    const withProof = await (await fetch(`${base}/hello?nonce=${nonce}`)).json();
+    assert.ok(withProof.proofs.includes(createHmac('sha256', tokenHash).update(nonce).digest('hex')));
+    assert.equal((await (await fetch(`${base}/hello?nonce=pas-hex`)).json()).proofs, undefined);
+    assert.ok(config.localWs.token); // le jeton partagé existe (preuve héritée pour l'ancien jumelage)
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +10,12 @@ const CODE_TTL_MS = 10 * 60 * 1000;
 const MAX_LIVE_CODES = 5;
 
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
+
+// Preuve d'identité du PC pour /hello?nonce=… : HMAC-SHA256 du nonce, clé = empreinte SHA-256 (hex) du
+// token du téléphone. Le téléphone connaît son token et recalcule la même valeur ; un appareil qui se fait
+// passer pour le PC (sans le token ni son empreinte) ne peut pas la produire, donc ne recevra jamais le token.
+export const helloProof = (tokenSha256Hex, nonce) => createHmac('sha256', tokenSha256Hex).update(nonce).digest('hex');
+export const NONCE_RE = /^[0-9a-f]{16,64}$/;
 
 function readJson(path, fallback) {
   try {
@@ -70,6 +76,13 @@ export class DeviceStore {
     this.devices.push(device);
     this._save();
     return { token, device: this._public(device) };
+  }
+
+  // Une preuve par téléphone jumelé (plus une pour l'ancien token partagé s'il est donné).
+  proofs(nonce, sharedToken = null) {
+    const keys = this.devices.map((d) => d.tokenHash);
+    if (sharedToken) keys.push(sha256(sharedToken));
+    return keys.map((k) => helloProof(k, nonce));
   }
 
   verify(token) {
