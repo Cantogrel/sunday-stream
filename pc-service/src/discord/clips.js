@@ -1,7 +1,7 @@
 import { StreamHistory } from './history.js';
 import { ClipLearner } from './learning.js';
 import { EventEmitter } from 'node:events';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { AttachmentBuilder, EmbedBuilder } from 'discord.js';
@@ -524,13 +524,81 @@ export class ClipsModule extends EventEmitter {
     };
     const next = computeClipStatus(info.status, { approvals: await count(OK_EMOJI), vetoes: await count(KO_EMOJI) });
     if (next === info.status) return;
-    // Titre, couleur et pied réécrits ; la description (score) est conservée.
+    await this._applyStatus(message, embed, info.status, next);
+  }
+
+  // Titre, couleur et pied réécrits ; la description (score) est conservée.
+  async _applyStatus(message, embed, prev, next) {
     const updated = EmbedBuilder.from(embed).setTitle(CLIP_STATUS[next].label).setColor(CLIP_STATUS[next].color).setFooter({ text: clipFooter(message.id, next) });
     await message.edit({ embeds: [updated] });
-    this.bot.log(`(clips) clip ${message.id} : ${info.status} -> ${next}`);
+    this.bot.log(`(clips) clip ${message.id} : ${prev} -> ${next}`);
     this.history.vote(message.id, next);
     if (this.learner.vote(message.id, next)) {
       this.bot.log(`(clips) apprentissage : clip ${next === 'validated' ? 'validé' : 'refusé'} — seuil effectif ${this.threshold.toFixed(2)}.`);
+    }
+  }
+
+  // Validation ou refus décidé depuis l'app (le propriétaire fait office d'administrateur).
+  async setClipStatus(id, next) {
+    if (!this.clipFile(id)) return { ok: false, error: 'Clip introuvable.' };
+    if (next !== 'validated' && next !== 'vetoed') return { ok: false, error: 'État inconnu.' };
+    try {
+      const channel = await this.bot.client.channels.fetch(this.settings.get().discord.clipsChannelId);
+      const message = await channel.messages.fetch(id);
+      const embed = message.embeds[0];
+      const info = parseClipFooter(embed?.footer?.text);
+      if (!info) return { ok: false, error: "Ce message n'est pas un clip du bot." };
+      if (info.status !== next) await this._applyStatus(message, embed, info.status, next);
+      this._infoCache?.delete(id);
+      return { ok: true, status: next };
+    } catch (err) {
+      return { ok: false, error: `Discord injoignable (${err.message}).` };
+    }
+  }
+
+  // Rognage d'un clip de la bibliothèque : remplace la copie de l'app (l'original du dossier des clips reste intact).
+  async trimLibraryClip(id, start, end) {
+    const file = this.clipFile(id);
+    if (!file) return { ok: false, error: 'Clip introuvable.' };
+    if (!this.ffmpeg?.cut) return { ok: false, error: 'ffmpeg indisponible.' };
+    if (this._editing) return { ok: false, error: 'Une modification de clip est déjà en cours.' };
+    this._editing = true;
+    const out = join(CLIPS_DIR, `${id}.cut.mp4`);
+    try {
+      const kept = await this.ffmpeg.cut(file, out, { start: Number(start), end: Number(end) });
+      const dest = join(CLIPS_DIR, `${id}.mp4`);
+      try {
+        renameSync(out, dest); // remplace la copie précédente
+      } catch (err) {
+        if (err.code === 'EBUSY' || err.code === 'EPERM') throw new Error('Fichier encore utilisé : réessaie dans un instant.');
+        throw err;
+      }
+      if (file !== dest) unlinkSync(file); // après le remplacement : jamais de copie perdue
+      this.bot.log(`(clips) clip ${id} rogné : ${Number(start).toFixed(1)} s → ${Number(end).toFixed(1)} s.`);
+      return { ok: true, duration: kept };
+    } catch (err) {
+      rmSync(out, { force: true });
+      return { ok: false, error: err.message };
+    } finally {
+      this._editing = false;
+    }
+  }
+
+  // Republie la copie de la bibliothèque (par ex. après rognage) comme un nouveau clip dans le salon.
+  async republishClip(id) {
+    const file = this.clipFile(id);
+    if (!file) return { ok: false, error: 'Clip introuvable.' };
+    if (!this.bot.ready || !this.settings.get().discord.clipsChannelId) return { ok: false, error: "Le bot Discord n'est pas connecté." };
+    if (this._editing) return { ok: false, error: 'Une modification de clip est déjà en cours.' };
+    this._editing = true;
+    try {
+      const newId = await this.publish(file, { score: 0, mic: 0, speech: 0, input: 0 });
+      this.bot.log(`(clips) clip ${id} republié : nouveau message ${newId}.`);
+      return { ok: true, id: newId };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    } finally {
+      this._editing = false;
     }
   }
 

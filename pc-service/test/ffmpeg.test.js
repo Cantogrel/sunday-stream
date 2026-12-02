@@ -115,3 +115,22 @@ test('trimClip : clip déjà assez court -> rien', async () => {
   tool.ensure = async () => 'ffmpeg';
   assert.equal(await tool.trimClip(input, { keepSec: 45 }), null);
 });
+
+test('cut : bornes contrôlées avant tout appel de découpe, ffmpeg appelé avec -ss/-t', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ss-cut-'));
+  writeFileSync(join(dir, 'ffmpeg.exe'), 'x');
+  const calls = [];
+  const runner = async (exe, args) => {
+    calls.push(args);
+    if (args.includes('-t')) { writeFileSync(args.at(-1), 'y'.repeat(2048)); return { out: '', err: '' }; }
+    return { out: '', err: 'Duration: 00:00:30.00, Video: h264, Audio: aac' };
+  };
+  const tool = new FfmpegTool({ dir, runner });
+  const out = join(dir, 'o.mp4');
+  await assert.rejects(tool.cut('in.mp4', out, { start: 5, end: 5.2 }), /Bornes invalides/);
+  await assert.rejects(tool.cut('in.mp4', out, { start: 0, end: 99 }), /dure 30\.0 s/);
+  assert.equal(calls.filter((a) => a.includes('-t')).length, 0);
+  assert.equal(await tool.cut('in.mp4', out, { start: 2, end: 12 }), 10);
+  const a = calls.find((x) => x.includes('-t'));
+  assert.deepEqual([a[a.indexOf('-ss') + 1], a[a.indexOf('-t') + 1]], ['2.00', '10.00']);
+});
