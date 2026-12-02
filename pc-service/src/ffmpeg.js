@@ -48,6 +48,9 @@ export function videoBitrate(durationSec, limitBytes) {
   return bps >= MIN_VIDEO_BPS ? bps : null;
 }
 
+// Chaîne PowerShell entre apostrophes : une apostrophe du chemin (profil « O'Brien ») se double.
+export const psQuote = (s) => String(s).replace(/'/g, "''");
+
 export class FfmpegTool {
   constructor({ dir = FFMPEG_DIR, log = () => {}, runner = run } = {}) {
     this.run = runner;
@@ -95,7 +98,7 @@ export class FfmpegTool {
       if ((await sha256(zip)) !== expected) throw new Error('empreinte SHA-256 invalide — téléchargement rejeté par sécurité');
 
       this._set('extracting', 'Installation de ffmpeg…');
-      await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${work}\\x' -Force`], 180_000);
+      await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', `Expand-Archive -LiteralPath '${psQuote(zip)}' -DestinationPath '${psQuote(work)}\\x' -Force`], 180_000);
       const root = readdirSync(join(work, 'x')).find((n) => existsSync(join(work, 'x', n, 'bin', 'ffmpeg.exe')));
       if (!root) throw new Error("ffmpeg.exe introuvable dans l'archive");
       mkdirSync(this.dir, { recursive: true });
