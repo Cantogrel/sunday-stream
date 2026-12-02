@@ -70,6 +70,10 @@
     <input type="number" id="thr" step="0.05" min="0.05" max="1">
     <label>Secondes gardées par clip automatique <span class="dim">— le Replay Buffer d'OBS peut être plus long (ex. 60 s) : seules les meilleures secondes autour du moment fort sont conservées. 0 = tout garder.</span></label>
     <input type="number" id="c_keep" step="5" min="0" max="600">
+    <label>/clip sur Discord : délai entre deux clips d'un même membre <span class="dim">(secondes, 0 = aucun)</span></label>
+    <input type="number" id="c_slashCool" step="5" min="0" max="3600">
+    <label>/clip sur Discord : membres autorisés <span class="dim">(identifiants Discord séparés par des virgules ; vide = tout le monde)</span></label>
+    <input type="text" id="c_slashUsers" placeholder="Ex. 244185774340308992, 123456789012345678">
     <label>Dossier des clips <span class="dim">(vide = <span id="defFolder">Vidéos\Sunday Stream Clips</span>)</span></label>
     <input type="text" id="c_folder" placeholder="Ex. D:\Stream\Clips">
     <label>Où chercher la voix de tes amis <span class="dim">— laisse tout décoché : le son du PC (où passe Discord) est analysé automatiquement avec un filtre de voix. Coche des entrées pour restreindre.</span></label>
@@ -97,7 +101,7 @@ function fill(s) {
   const c = s.settings.clips;
   $('c_auto').checked = c.auto; $('c_stop').checked = c.stopWithStream; $('c_act').checked = c.useActivity;
   $('c_module').checked = s.settings.modules.clips; $('c_channel').value = s.settings.discord.clipsChannelId;
-  $('thr').value = c.threshold; $('c_keep').value = c.keepSeconds; $('c_folder').value = c.folder; $('hotkey').value = c.hotkey;
+  $('thr').value = c.threshold; $('c_keep').value = c.keepSeconds; $('c_slashCool').value = c.slashCooldownSeconds; $('c_slashUsers').value = c.slashUserIds.join(', '); $('c_folder').value = c.folder; $('hotkey').value = c.hotkey;
   voiceSel = new Set(c.voiceInputs);
 }
 
@@ -151,7 +155,7 @@ async function refresh() {
 $('btnSave').onclick = async () => {
   const modules = { clips: $('c_module').checked };
   const discord = { clipsChannelId: $('c_channel').value.trim() };
-  const clips = { auto: $('c_auto').checked, stopWithStream: $('c_stop').checked, useActivity: $('c_act').checked, threshold: Number($('thr').value), keepSeconds: Number($('c_keep').value), folder: $('c_folder').value.trim(), hotkey: $('hotkey').value, voiceInputs: [...document.querySelectorAll('#voiceList input:checked')].map((i) => i.value) };
+  const clips = { auto: $('c_auto').checked, stopWithStream: $('c_stop').checked, useActivity: $('c_act').checked, threshold: Number($('thr').value), keepSeconds: Number($('c_keep').value), slashCooldownSeconds: Number($('c_slashCool').value), slashUserIds: $('c_slashUsers').value.split(/[\s,;]+/).filter(Boolean), folder: $('c_folder').value.trim(), hotkey: $('hotkey').value, voiceInputs: [...document.querySelectorAll('#voiceList input:checked')].map((i) => i.value) };
   const r = await fetch('/api/discord/settings', { method: 'POST', body: JSON.stringify({ clips, modules, discord }) }).then((x) => x.json()).catch(() => ({ ok: false, error: 'Service injoignable.' }));
   if (r.ok) { loaded = false; say('Enregistré.'); ui.toast('Réglages des clips enregistrés.', 'ok'); await refresh(); } else say(r.error || 'Échec.', true);
 };

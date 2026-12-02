@@ -9,8 +9,14 @@ import { DATA_DIR } from './paths.js';
 
 // ffmpeg n'est pas embarqué (installeur léger) : il est téléchargé au premier
 // besoin (clip plus gros que la limite Discord), comme VB-Cable. Build
-// « essentials » de gyan.dev, vérifié par le SHA-256 que le site publie.
-const BASE_URL = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip';
+// « essentials » de gyan.dev, VERSION ÉPINGLÉE : l'archive de cette version (publication GitHub,
+// qui reste en ligne) et son SHA-256 sont figés ici. L'empreinte ne vient donc plus de la même
+// source que le fichier, et ne casse pas quand gyan.dev publie une nouvelle version.
+// Pour changer de version : mettre à jour FFMPEG_VERSION et FFMPEG_SHA256 (empreinte publiée sur
+// https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256, vérifiée sur l'archive GitHub).
+export const FFMPEG_VERSION = '9.1';
+export const FFMPEG_SHA256 = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd';
+const ZIP_URL = `https://github.com/GyanD/codexffmpeg/releases/download/${FFMPEG_VERSION}/ffmpeg-${FFMPEG_VERSION}-essentials_build.zip`;
 export const FFMPEG_DIR = join(DATA_DIR, 'ffmpeg');
 const AUDIO_BPS = 96_000;
 const MIN_VIDEO_BPS = 150_000;
@@ -88,9 +94,9 @@ export class FfmpegTool {
     try {
       this._set('downloading', 'Téléchargement de ffmpeg…');
       this.log('(ffmpeg) téléchargement de ffmpeg (premier usage)…');
-      const [zipRes, hashRes] = await Promise.all([fetch(BASE_URL), fetch(`${BASE_URL}.sha256`)]);
-      if (!zipRes.ok || !hashRes.ok) throw new Error(`téléchargement refusé (HTTP ${zipRes.ok ? hashRes.status : zipRes.status})`);
-      const expected = (await hashRes.text()).trim().split(/\s+/)[0].toLowerCase();
+      const zipRes = await fetch(ZIP_URL);
+      if (!zipRes.ok) throw new Error(`téléchargement refusé (HTTP ${zipRes.status})`);
+      const expected = FFMPEG_SHA256;
       const zip = join(work, 'ffmpeg.zip');
       await pipeline(Readable.fromWeb(zipRes.body), createWriteStream(zip));
 
