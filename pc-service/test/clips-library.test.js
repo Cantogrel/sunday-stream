@@ -125,10 +125,11 @@ test('vote depuis l’app : même décompte que Discord (2 ✅ valident, 1 🚫 
   assert.equal(r.ok, false); // pas de copie locale pour cet id
   r = await clips.voteFromApp(ID, 'ok');
   assert.deepEqual([r.status, r.approvals], ['pending', 1]);
-  // le propriétaire a déjà réagi sur Discord : le vote de l'app ne double pas
+  // le propriétaire a déjà réagi sur Discord : sa réaction compte déjà, le vote de l'app est refusé (pas de double compte)
   ({ clips } = setup({ fetchMessage: async () => mk([react('✅', ['11111'])]) }));
   r = await clips.voteFromApp(ID, 'ok');
-  assert.equal(r.approvals, 1);
+  assert.equal(r.ok, false);
+  assert.match(r.error, /déjà réagi/);
   // 🚫 depuis l'app : refus immédiat
   ({ clips } = setup({ fetchMessage: async () => mk([]) }));
   r = await clips.voteFromApp(ID, 'ko');
@@ -145,4 +146,60 @@ test('republication : publie la copie comme nouveau message', async () => {
   assert.equal(sent.length, 1);
   assert.equal(existsSync(join(CLIPS_DIR, `${msg.id}.mp4`)), true);
   assert.equal((await clips.republishClip('abc')).ok, false);
+});
+
+test('vote refusé par Discord : rien n’est gardé, ni en mémoire ni sur disque', async () => {
+  const votesFile = join(dataDir, 'clip-app-votes.json');
+  rmSync(votesFile, { force: true });
+  const msg = { id: ID, guild: { members: { fetch: async () => ({ permissions: { has: () => true } }) } }, reactions: { cache: { find: () => undefined } }, embeds: [new EmbedBuilder().setFooter({ text: clipFooter(ID, 'pending') }).toJSON()], edit: async () => { throw new Error('503'); } };
+  const { clips } = setup({ fetchMessage: async () => msg });
+  const r = await clips.voteFromApp(ID, 'ok');
+  assert.equal(r.ok, false);
+  assert.equal(existsSync(votesFile), false);
+  assert.equal(clips._appVotes()[ID], undefined);
+});
+
+test('fichier de votes corrompu ou inattendu : ignoré avec un message, la bibliothèque marche', async () => {
+  const votesFile = join(dataDir, 'clip-app-votes.json');
+  for (const bad of ['{pas du json', 'null', '[]']) {
+    writeFileSync(votesFile, bad);
+    const { clips, bot } = setup({ fetchMessage: async () => ({ embeds: [new EmbedBuilder().setFooter({ text: clipFooter(ID, 'pending') }).toJSON()] }) });
+    const logs = [];
+    bot.log = (m) => logs.push(m);
+    assert.deepEqual(clips._appVotes(), {});
+    assert.equal(logs.length, 1);
+    assert.equal((await clips.library())[0].status, 'pending');
+  }
+  rmSync(votesFile, { force: true });
+});
+
+test('décompte relu à jour après une réaction Discord, et clip validé qui le reste quand un ✅ est retiré', async () => {
+  const edits = [];
+  const react = (ids) => ({ emoji: { name: '✅' }, users: { fetch: async () => new Map(ids.map((i) => [i, { id: i, bot: false }])) } });
+  const reactions = [react(['A', 'B'])];
+  const msg = { id: ID, channelId: '44444', author: { id: 'BOT' }, guild: { members: { fetch: async () => ({ permissions: { has: () => true } }) } }, reactions: { cache: { find: (f) => reactions.find(f) } }, embeds: [new EmbedBuilder().setFooter({ text: clipFooter(ID, 'pending') }).toJSON()], edit: async (p) => { edits.push(p.embeds[0].toJSON()); msg.embeds = [p.embeds[0].toJSON()]; } };
+  const { clips } = setup({ fetchMessage: async () => msg });
+  rmSync(join(dataDir, 'clip-app-votes.json'), { force: true });
+  clips._votes = {};
+  clips._infoCache = new Map([[ID, { at: Date.now(), info: { status: 'pending', votes: { approvals: 0 } } }]]);
+  await clips._syncFromReaction({ partial: false, emoji: { name: '✅' }, message: msg });
+  assert.equal(clips._infoCache.has(ID), false); // cache invalidé : l'app relit
+  assert.equal((await clips.library())[0].votes.approvals, 2);
+  assert.equal((await clips.library())[0].status, 'validated');
+  reactions[0] = react(['A']); // un ✅ retiré : toujours validé, chiffre mis à jour
+  await clips._syncFromReaction({ partial: false, emoji: { name: '✅' }, message: msg });
+  clips._infoCache.clear();
+  const [c] = await clips.library();
+  assert.deepEqual([c.status, c.votes.approvals], ['validated', 1]);
+});
+
+test('changer de vote dans l’app (✅ puis 🚫) remplace le précédent', async () => {
+  const msg = { id: ID, guild: { members: { fetch: async () => ({ permissions: { has: () => true } }) } }, reactions: { cache: { find: () => undefined } }, embeds: [new EmbedBuilder().setFooter({ text: clipFooter(ID, 'pending') }).toJSON()], edit: async (p) => { msg.embeds = [p.embeds[0].toJSON()]; } };
+  const { clips } = setup({ fetchMessage: async () => msg });
+  rmSync(join(dataDir, 'clip-app-votes.json'), { force: true });
+  clips._votes = undefined;
+  assert.deepEqual([(await clips.voteFromApp(ID, 'ok')).approvals], [1]);
+  const r = await clips.voteFromApp(ID, 'ko');
+  assert.deepEqual([r.status, r.approvals, r.vetoes], ['vetoed', 0, 1]);
+  rmSync(join(dataDir, 'clip-app-votes.json'), { force: true });
 });

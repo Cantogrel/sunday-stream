@@ -481,6 +481,7 @@ export class ClipsModule extends EventEmitter {
       }
     }
     this._infoCache?.delete(id);
+    if (this._appVotes()[id]) { delete this._votes[id]; try { this._saveAppVotes(); } catch { /* sans conséquence */ } }
     try {
       unlinkSync(file);
     } catch (err) { // fichier verrouillé (lecture en cours) : le message Discord, lui, est déjà supprimé
@@ -535,7 +536,8 @@ export class ClipsModule extends EventEmitter {
     const ok = await count(OK_EMOJI);
     const ko = await count(KO_EMOJI);
     const app = this._appVotes()[message.id];
-    return { approvals: ok.n + (app === 'ok' && !ok.ownerCounted && !ko.ownerCounted ? 1 : 0), vetoes: ko.n + (app === 'ko' && !ok.ownerCounted && !ko.ownerCounted ? 1 : 0) };
+    const ownerReacted = ok.ownerCounted || ko.ownerCounted;
+    return { approvals: ok.n + (app === 'ok' && !ownerReacted ? 1 : 0), vetoes: ko.n + (app === 'ko' && !ownerReacted ? 1 : 0), ownerReacted };
   }
 
   // Recalcule l'état et le décompte depuis Discord + vote de l'app, et réécrit le message si quelque chose a changé.
@@ -543,11 +545,12 @@ export class ClipsModule extends EventEmitter {
     const embed = message.embeds[0];
     const info = parseClipFooter(embed?.footer?.text);
     if (!info) return null;
-    const votes = await this._tally(message);
+    this._infoCache?.delete(message.id); // l'app relira les chiffres à jour
+    const { ownerReacted, ...votes } = await this._tally(message);
     const next = computeClipStatus(info.status, votes);
     const shown = parseVotes(embed);
     if (next !== info.status || shown.approvals !== votes.approvals || shown.vetoes !== votes.vetoes) await this._applyStatus(message, embed, info.status, next, votes);
-    return { status: next, ...votes };
+    return { status: next, ...votes, ownerReacted };
   }
 
   // Titre, couleur, pied et décompte réécrits ; la description (score) est conservée.
@@ -566,34 +569,54 @@ export class ClipsModule extends EventEmitter {
   // Votes donnés depuis l'app : { idDuClip: 'ok' | 'ko' }, gardés dans le dossier de données.
   _appVotes() {
     if (!this._votes) {
-      try { this._votes = JSON.parse(readFileSync(VOTES_FILE, 'utf8')); } catch { this._votes = {}; }
+      this._votes = {};
+      if (existsSync(VOTES_FILE)) {
+        try {
+          const raw = JSON.parse(readFileSync(VOTES_FILE, 'utf8'));
+          if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('contenu inattendu');
+          this._votes = raw;
+        } catch (err) {
+          this.bot.log(`(clips) votes de l'app illisibles (${err.message}) : ignorés.`);
+        }
+      }
     }
     return this._votes;
+  }
+
+  _saveAppVotes() {
+    writeFileSync(`${VOTES_FILE}.part`, JSON.stringify(this._votes));
+    renameSync(`${VOTES_FILE}.part`, VOTES_FILE);
   }
 
   // Le propriétaire vote depuis l'app : même règle que sur Discord (2 ✅ valident, 1 🚫 refuse), même décompte.
   async voteFromApp(id, choice) {
     if (!this.clipFile(id)) return { ok: false, error: 'Clip introuvable.' };
     if (choice !== 'ok' && choice !== 'ko') return { ok: false, error: 'Vote inconnu.' };
+    const votes = this._appVotes();
+    const before = votes[id];
+    const restore = () => { if (before) votes[id] = before; else delete votes[id]; };
+    let r;
     try {
       const channel = await this.bot.client.channels.fetch(this.settings.get().discord.clipsChannelId);
       const message = await channel.messages.fetch(id);
       if (!parseClipFooter(message.embeds[0]?.footer?.text)) return { ok: false, error: "Ce message n'est pas un clip du bot." };
-      const votes = this._appVotes();
-      const before = votes[id];
       votes[id] = choice;
-      try {
-        writeFileSync(VOTES_FILE, JSON.stringify(votes));
-        const r = await this._syncMessage(message);
-        this._infoCache?.delete(id);
-        return { ok: true, ...r };
-      } catch (err) {
-        if (before) votes[id] = before; else delete votes[id];
-        throw err;
-      }
+      r = await this._syncMessage(message);
     } catch (err) {
+      restore();
       return { ok: false, error: `Discord injoignable (${err.message}).` };
     }
+    if (r.ownerReacted) {
+      restore();
+      return { ok: false, error: 'Tu as déjà réagi sur Discord : ta réaction compte déjà. Retire-la pour voter depuis l’app.' };
+    }
+    try {
+      this._saveAppVotes(); // après la synchro réussie : un vote refusé ne reste jamais sur disque
+    } catch (err) {
+      this.bot.log(`(clips) vote de l'app non enregistré sur disque : ${err.message}`);
+    }
+    const { ownerReacted, ...counts } = r;
+    return { ok: true, ...counts };
   }
 
   // Rognage d'un clip de la bibliothèque : remplace la copie de l'app (l'original du dossier des clips reste intact).

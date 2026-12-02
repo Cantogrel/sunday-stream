@@ -205,7 +205,7 @@ $('btn').onclick = async () => {
 refresh(); setInterval(() => refresh().catch(() => {}), 2000);
 
 // ---- Mes clips ----
-const STATE = { pending: '⏳ En attente de vote', validated: '✅ Validé', vetoed: '❌ Refusé', deleted: '🗑 Supprimé sur Discord', unknown: 'État Discord inconnu' };
+const STATE = { pending: '⏳ En attente de vote', validated: '✅ Validé (définitif)', vetoed: '❌ Refusé (définitif)', deleted: '🗑 Supprimé sur Discord', unknown: 'État Discord inconnu' };
 const api = (url, body) => fetch(url, { method: 'POST', body: JSON.stringify(body) }).then((x) => x.json()).catch(() => ({ ok: false, error: 'Service injoignable.' }));
 const mo = (n) => (n / 1048576).toFixed(1) + ' Mo';
 async function loadLib() {
