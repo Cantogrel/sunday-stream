@@ -124,6 +124,14 @@ const isLoopback = (req) =>
 
 export const isLocalOrigin = (req) => req.headers.origin === undefined || /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.origin);
 
+// CSP volontairement partielle : les pages utilisent des scripts et styles en ligne, donc script-src
+// ne peut pas être restreint sans les réécrire. Ces directives-là ne cassent rien (iframe /app → pages
+// de même origine) et ferment l'intégration par un autre site, les <base>, <object> et formulaires externes.
+export const SECURITY_HEADERS = {
+  'Content-Security-Policy': "frame-ancestors 'self'; base-uri 'none'; object-src 'none'; form-action 'self'",
+  'X-Content-Type-Options': 'nosniff',
+};
+
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type' };
 
 async function readBody(req, limit = 4096) {
@@ -268,7 +276,7 @@ export function createStaticServer({ getStatus, getDiagnostics, setup, launchObs
       res.writeHead(404);
       return res.end('Not found');
     }
-    res.writeHead(200, { 'Content-Type': CONTENT_TYPES[extname(urlPath)] || 'application/octet-stream' });
+    res.writeHead(200, { 'Content-Type': CONTENT_TYPES[extname(urlPath)] || 'application/octet-stream', ...SECURITY_HEADERS });
     res.end(data);
   }
 }
