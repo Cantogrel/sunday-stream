@@ -5,13 +5,19 @@ import { launchObs } from './obsLocator.js';
 import { MIN_APP_PROTOCOL, PROTOCOL } from './version.js';
 import { buildReport } from './diagnostics.js';
 import { buildLive } from './live.js';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { config } from './config.js';
 import { setEnvVar } from './envFile.js';
 import { ENV_PATH } from './paths.js';
 
 const AUTH_TIMEOUT_MS = 5000;
+const MAX_PAYLOAD_BYTES = 1024 * 1024; // une offre SDP ou une commande JSON pèse quelques Ko
+const MAX_PENDING_CONNECTIONS = 20;
+
+// Comparaison en temps constant (empreintes de taille fixe) du token reçu.
+const sha = (s) => createHash('sha256').update(s).digest();
+export const tokenMatches = (given, expected) => typeof given === 'string' && typeof expected === 'string' && timingSafeEqual(sha(given), sha(expected));
 
 export class LocalWsServer {
   constructor({ port, token, obs, chat, helix, pcmPlayer, service, devices, identity, setup, twitch, viewers, updater, discord, shutdown }) {
@@ -43,13 +49,17 @@ export class LocalWsServer {
     // Même port pour les fichiers statiques (public/, testable depuis le
     // téléphone en HTTP) et le WebSocket (upgrade sur le même serveur HTTP).
     this.httpServer = createStaticServer({ getStatus: () => this.getStatus(), setup: this.setup, getDiagnostics: () => buildReport(this), launchObs, devices: this.devices, identity: this.identity, listDevices: () => this.listDevices(), revokeDevice: (id) => this.revokeDevice(id), service: this.service, getUpdate: () => this.updater.status(), checkUpdate: () => this.checkUpdate(), installUpdate: (opts) => this.installUpdate(opts), discord: this.discord, shutdown: this.shutdown, getLive: () => buildLive({ obs: this.obs, discord: this.discord, chat: this.chat, viewers: this.viewers }) });
-    this.wss = new WebSocketServer({ server: this.httpServer });
+    this.wss = new WebSocketServer({ server: this.httpServer, maxPayload: MAX_PAYLOAD_BYTES });
     this.wss.on('error', () => {}); // les erreurs d'écoute sont traitées ci-dessous
     await this._listenWithFallback();
 
     this.wss.on('connection', (ws, req) => {
       // Console PC (boucle locale) ≠ téléphone : exclue du compteur de téléphones.
       ws.isLocal = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+      // Les connexions pas encore authentifiées sont plafonnées : sans ça, une machine du
+      // réseau pourrait en ouvrir des milliers (chacune vit 5 s) et saturer le service.
+      const pending = [...this.wss.clients].filter((c) => c !== ws && !this.authedClients.has(c)).length;
+      if (pending >= MAX_PENDING_CONNECTIONS) return ws.close(1013, 'trop de connexions');
       this._handleConnection(ws);
     });
 
@@ -178,6 +188,10 @@ LOCAL_WS_TOKEN=${token}
       conn.queue = conn.queue.then(() => this._handleMessage(ws, raw, conn)).catch((err) => console.error('[ws] message ignoré:', err.message));
     });
 
+    // Trame invalide ou trop grosse : `ws` émet « error » puis ferme ; sans écouteur, l'évènement
+    // arrêtait tout le service.
+    ws.on('error', (err) => console.error('[ws] connexion fermée sur erreur de protocole:', err.message));
+
     ws.on('close', () => {
       clearTimeout(conn.authTimer);
       this.authedClients.delete(ws);
@@ -211,8 +225,9 @@ LOCAL_WS_TOKEN=${token}
     if (!conn.authed) {
       // Token partagé historique (console PC, téléphones jumelés avant le
       // jumelage par code) ou token propre à un appareil jumelé.
-      const device = msg.type === 'auth' && msg.token !== this.token ? this.devices.verify(msg.token) : null;
-      if (msg.type === 'auth' && (msg.token === this.token || device)) {
+      const shared = msg.type === 'auth' && tokenMatches(msg.token, this.token);
+      const device = msg.type === 'auth' && !shared ? this.devices.verify(msg.token) : null;
+      if (msg.type === 'auth' && (shared || device)) {
         // Différence de version : jamais bloquante. Seul un protocole réellement
         // plus ancien que le minimum supporté est signalé (bandeau côté app), et
         // la connexion est tout de même acceptée — une app un peu ancienne
