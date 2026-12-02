@@ -214,11 +214,11 @@ async function loadLib() {
   $('lib').innerHTML = r.clips.map((c) => `<div style="border-top:1px solid var(--border);padding:.6rem 0">
     <b>${esc(new Date(c.at).toLocaleString('fr-FR'))}</b> · ${esc(mo(c.size))} · ${esc(STATE[c.status] || STATE.unknown)}
     ${c.link ? `<a href="${esc(c.link)}" target="_blank" rel="noopener" style="color:var(--accent)">Voir sur Discord</a>` : ''}
-    <div style="margin-top:.4rem"><button class="sec" data-play="${esc(c.id)}">▶ Regarder</button> <button class="sec" data-del="${esc(c.id)}">Supprimer</button></div>
+    <div style="margin-top:.4rem"><button class="sec" data-play="${esc(c.id)}">▶ Regarder</button> <button class="sec" data-del="${esc(c.id)}">Supprimer la copie</button>${c.status === 'deleted' || c.status === 'unknown' ? '' : ` <button class="sec" data-delall="${esc(c.id)}">Supprimer aussi sur Discord</button>`}</div>
     <div data-slot="${esc(c.id)}"></div></div>`).join('');
 }
 $('lib').addEventListener('click', async (e) => {
-  const play = e.target.dataset?.play, del = e.target.dataset?.del;
+  const play = e.target.dataset?.play, alsoDiscord = Boolean(e.target.dataset?.delall), del = e.target.dataset?.del || e.target.dataset?.delall;
   if (play) {
     const slot = $('lib').querySelector(`[data-slot="${play}"]`);
     slot.innerHTML = `<video controls autoplay style="width:100%;margin-top:.5rem;border-radius:8px" src="/api/clips/file/${encodeURIComponent(play)}"></video>`;

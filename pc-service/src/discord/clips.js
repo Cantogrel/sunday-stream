@@ -479,8 +479,12 @@ export class ClipsModule extends EventEmitter {
         if (err.code !== 10008) return { ok: false, error: `Message Discord non supprimé (${err.message}) : clip conservé.` };
       }
     }
-    unlinkSync(file);
     this._infoCache?.delete(id);
+    try {
+      unlinkSync(file);
+    } catch (err) { // fichier verrouillé (lecture en cours) : le message Discord, lui, est déjà supprimé
+      return { ok: false, discordDeleted, error: `Copie locale non supprimée (${err.message})${discordDeleted ? ' ; le message Discord a bien été supprimé' : ''}.` };
+    }
     this.bot.log(`(clips) clip ${id} supprimé depuis l'app${discordDeleted ? ' (message Discord compris)' : ''}.`);
     return { ok: true, discordDeleted };
   }
