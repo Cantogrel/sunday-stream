@@ -24,6 +24,15 @@ export class PcmPlayer {
     this.ctx = null;
     this.nextTime = 0;
     this.device = null;
+    this._chain = Promise.resolve(); // start()/stop() s'exécutent l'un après l'autre
+  }
+
+  // Sans cette file, start() lancé pendant un stop() encore en cours voyait l'ancien contexte,
+  // ne faisait rien, puis stop() le supprimait : micro muet sans erreur.
+  _serial(fn) {
+    const run = this._chain.then(fn);
+    this._chain = run.catch(() => {});
+    return run;
   }
 
   // Validation à froid (énumère les périphériques, n'ouvre aucun flux) —
@@ -54,7 +63,15 @@ export class PcmPlayer {
   // de gel le plus probable au redémarrage d'OBS (le seul composant natif
   // actif en permanence, indépendamment de toute activité micro réelle) —
   // voir bug-20260922-service-freeze-obs-restart dans le vault.
-  async start() {
+  start() {
+    return this._serial(() => this._start());
+  }
+
+  async stop() {
+    return this._serial(() => this._stop());
+  }
+
+  async _start() {
     if (this.ctx) return; // déjà démarré (ex. deux clients qui se relaient)
     const device = this.device || (await this.resolveDevice());
 
@@ -96,10 +113,11 @@ export class PcmPlayer {
     this.nextTime += frameCount / SAMPLE_RATE;
   }
 
-  async stop() {
+  async _stop() {
     if (this.ctx) {
-      await this.ctx.close();
-      this.ctx = null;
+      const ctx = this.ctx;
+      this.ctx = null; // d'abord : push() ignore les paquets pendant la fermeture
+      await ctx.close();
     }
   }
 }

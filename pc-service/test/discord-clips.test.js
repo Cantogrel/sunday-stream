@@ -378,3 +378,16 @@ test('chat : un afflux par rapport au rythme habituel renforce, un chat calme ou
   clips.chatTimes.push(...Array.from({ length: 12 }, (_, i) => now - i * 500)); // 12 messages en 6 s
   assert.ok(clips.chatBoost(now) > 0.5);
 });
+
+test('Replay Buffer : un échec de démarrage (timeout OBS) est retenté au cycle suivant', async () => {
+  const { clips, log, state, cfg } = streamSetup({ auto: false });
+  const obs = clips.obs;
+  let fail = true;
+  obs.startReplayBuffer = async () => { if (fail) throw new Error('timeout OBS'); state.rb = true; log.push('startRB'); };
+  await clips._tick(); // auto coupée : rien
+  cfg.auto = true;
+  await assert.rejects(clips._tick(), /timeout OBS/);
+  fail = false;
+  await clips._tick();
+  assert.deepEqual(log, ['startRB']);
+});
