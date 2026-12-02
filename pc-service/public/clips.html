@@ -205,7 +205,7 @@ $('btn').onclick = async () => {
 refresh(); setInterval(() => refresh().catch(() => {}), 2000);
 
 // ---- Mes clips ----
-const STATE = { pending: '⏳ En attente de vote', validated: '✅ Validé', vetoed: '❌ Refusé', deleted: '🗑 Supprimé sur Discord', unknown: 'État Discord inconnu' };
+const STATE = { pending: '⏳ En attente de vote', validated: '✅ Validé (définitif)', vetoed: '❌ Refusé (définitif)', deleted: '🗑 Supprimé sur Discord', unknown: 'État Discord inconnu' };
 const api = (url, body) => fetch(url, { method: 'POST', body: JSON.stringify(body) }).then((x) => x.json()).catch(() => ({ ok: false, error: 'Service injoignable.' }));
 const mo = (n) => (n / 1048576).toFixed(1) + ' Mo';
 async function loadLib() {
@@ -213,9 +213,9 @@ async function loadLib() {
   if (!r?.ok) { $('libInfo').textContent = 'Liste indisponible.'; return; }
   $('libInfo').textContent = r.clips.length ? `${r.clips.length} clip(s).` : 'Aucun clip pour l\'instant.';
   $('lib').innerHTML = r.clips.map((c) => `<div style="border-top:1px solid var(--border);padding:.6rem 0">
-    <b>${esc(new Date(c.at).toLocaleString('fr-FR'))}</b> · ${esc(mo(c.size))} · ${esc(STATE[c.status] || STATE.unknown)}
+    <b>${esc(new Date(c.at).toLocaleString('fr-FR'))}</b> · ${esc(mo(c.size))} · ${esc(STATE[c.status] || STATE.unknown)}${c.votes ? ` · <span title="Mêmes valeurs que sur Discord : ${c.votes.needed} ✅ d'administrateurs valident, ${c.votes.vetoNeeded} 🚫 refuse">✅ ${c.votes.approvals}/${c.votes.needed} · 🚫 ${c.votes.vetoes}/${c.votes.vetoNeeded}</span>` : ''}${c.appVote ? ` · ton vote depuis l'app : ${c.appVote === 'ok' ? '✅' : '🚫'}` : ''}
     ${c.link ? `<a href="${esc(c.link)}" target="_blank" rel="noopener" style="color:var(--accent)">Voir sur Discord</a>` : ''}
-    <div style="margin-top:.4rem"><button class="sec" data-play="${esc(c.id)}">▶ Regarder / rogner</button> <button class="sec" data-republish="${esc(c.id)}">Republier</button>${c.status === 'pending' ? ` <button class="sec" data-ok="${esc(c.id)}">✅ Valider</button> <button class="sec" data-ko="${esc(c.id)}">❌ Refuser</button>` : ''} <button class="sec" data-del="${esc(c.id)}">Supprimer la copie</button>${c.status === 'deleted' || c.status === 'unknown' ? '' : ` <button class="sec" data-delall="${esc(c.id)}">Supprimer aussi sur Discord</button>`}</div>
+    <div style="margin-top:.4rem"><button class="sec" data-play="${esc(c.id)}">▶ Regarder / rogner</button> <button class="sec" data-republish="${esc(c.id)}">Republier</button>${c.status === 'pending' ? ` <button class="sec" data-ok="${esc(c.id)}">✅ Voter pour</button> <button class="sec" data-ko="${esc(c.id)}">🚫 Voter contre</button>` : ''} <button class="sec" data-del="${esc(c.id)}">Supprimer la copie</button>${c.status === 'deleted' || c.status === 'unknown' ? '' : ` <button class="sec" data-delall="${esc(c.id)}">Supprimer aussi sur Discord</button>`}</div>
     <div data-slot="${esc(c.id)}"></div></div>`).join('');
 }
 $('lib').addEventListener('click', async (e) => {
@@ -242,8 +242,8 @@ $('lib').addEventListener('click', async (e) => {
     ui.toast(r.ok ? 'Clip republié sur Discord.' : (r.error || 'Publication impossible.'), r.ok ? 'ok' : 'err');
     loadLib();
   } else if (e.target.dataset?.ok || e.target.dataset?.ko) {
-    const r = await api('/api/clips/status', { id: e.target.dataset.ok || e.target.dataset.ko, status: e.target.dataset.ok ? 'validated' : 'vetoed' });
-    ui.toast(r.ok ? 'État mis à jour sur Discord.' : (r.error || 'Échec.'), r.ok ? 'ok' : 'err');
+    const r = await api('/api/clips/vote', { id: e.target.dataset.ok || e.target.dataset.ko, vote: e.target.dataset.ok ? 'ok' : 'ko' });
+    ui.toast(r.ok ? `Vote compté (comme un administrateur) : ✅ ${r.approvals}/2 · 🚫 ${r.vetoes}/1.` : (r.error || 'Échec.'), r.ok ? 'ok' : 'err');
     loadLib();
   } else if (del) {
     if (!await ui.confirm('Supprimer ce clip de la bibliothèque de l\'app ? L\'original du dossier des clips reste en place.', { ok: 'Supprimer', danger: true })) return;

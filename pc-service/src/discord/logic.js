@@ -153,6 +153,15 @@ export function computeClipStatus(current, { approvals, vetoes }) {
   return current;
 }
 
+// Ligne de décompte écrite dans le message Discord et relue par l'app : mêmes valeurs des deux côtés.
+export const VOTES_FIELD = 'Votes';
+export const VETOES_NEEDED = 1;
+export const votesLine = ({ approvals, vetoes }) => `✅ ${approvals}/${APPROVALS_NEEDED} · 🚫 ${vetoes}/${VETOES_NEEDED}`;
+export function parseVotes(embed) {
+  const m = /✅\s*(\d+)\/\d+\s*·\s*🚫\s*(\d+)\/\d+/.exec(embed?.fields?.find((f) => f.name === VOTES_FIELD)?.value || '');
+  return { approvals: m ? Number(m[1]) : 0, vetoes: m ? Number(m[2]) : 0, needed: APPROVALS_NEEDED, vetoNeeded: VETOES_NEEDED };
+}
+
 // ---- Invitation de groupe : IDs de salons uniquement, jamais le token ----
 const ID_RE = /^\d{5,25}$/;
 
