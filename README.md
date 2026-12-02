@@ -35,7 +35,7 @@ Mesures de départ et non-régression : [docs/BASELINE.md](docs/BASELINE.md).
 ## Identité
 
 Produit « Sunday Stream » · identifiant `com.binagames.sundaystream` · données `%APPDATA%\SundayStream` ·
-version `0.2.0` (le téléphone compare cette version à la sienne pour proposer sa mise à jour).
+version : voir `pc-service/package.json` (le téléphone compare cette version à la sienne pour proposer sa mise à jour).
 
 ## Développement
 
