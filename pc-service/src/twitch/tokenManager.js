@@ -104,11 +104,21 @@ export class TokenManager extends EventEmitter {
     return this.accessToken;
   }
 
+  retryMs = 60_000;
+
   _scheduleRefresh(expiresInSeconds) {
+    this._arm(Math.max((expiresInSeconds - REFRESH_MARGIN_SECONDS) * 1000, 10_000));
+  }
+
+  _arm(delayMs) {
     if (this._timer) clearTimeout(this._timer);
-    const delayMs = Math.max((expiresInSeconds - REFRESH_MARGIN_SECONDS) * 1000, 10_000);
     this._timer = setTimeout(() => {
-      this.refresh().catch((err) => console.error('[twitch] refresh automatique échoué:', err));
+      this.refresh().catch((err) => {
+        console.error('[twitch] refresh automatique échoué:', err.message);
+        // Panne passagère (réseau coupé à cet instant) : sans nouvel essai, le jeton mourait
+        // et le chat restait coupé. Un refus définitif (fatalAuth) est inutile à réessayer.
+        if (!err.fatalAuth) this._arm(this.retryMs);
+      });
     }, delayMs);
     this._timer.unref();
   }

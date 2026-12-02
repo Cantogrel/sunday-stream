@@ -37,6 +37,13 @@ export class TwitchChat extends EventEmitter {
   }
 
   async connect() {
+    // Deux connect() simultanés (retry du service + refresh de jeton) laissaient le premier client
+    // connecté en doublon : on déconnecte l'ancien avant de l'écraser.
+    try {
+      await this.client?.disconnect();
+    } catch {
+      // déjà déconnecté, sans importance
+    }
     this.client = this._buildClient();
 
     this.client.on('message', (channel, tags, text, self) => {
@@ -98,15 +105,33 @@ export class TwitchChat extends EventEmitter {
     await this.client.connect();
   }
 
+  maxReconnectAttempts = 10;
+  reconnectDelayMs = 5000;
+
   async _reconnectWithFreshToken() {
-    if (!this.client) return;
+    if (!this.client || this._reconnecting) return;
+    this._reconnecting = true;
     try {
-      await this.client.disconnect();
-    } catch {
-      // déjà déconnecté, sans importance
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await this.client?.disconnect();
+        } catch {
+          // déjà déconnecté, sans importance
+        }
+        try {
+          await this.connect();
+          console.log('[twitch] IRC reconnecté avec le token rafraîchi');
+          return;
+        } catch (err) {
+          // Réseau coupé à cet instant : sans nouvel essai, le chat restait muet jusqu'au refresh suivant.
+          console.error(`[twitch] reconnexion IRC échouée (essai ${attempt}/${this.maxReconnectAttempts}):`, err.message);
+          if (attempt >= this.maxReconnectAttempts) return;
+          await new Promise((resolve) => setTimeout(resolve, this.reconnectDelayMs * Math.min(attempt, 6)));
+        }
+      }
+    } finally {
+      this._reconnecting = false;
     }
-    await this.connect();
-    console.log('[twitch] IRC reconnecté avec le token rafraîchi');
   }
 
   async sendMessage(text) {
