@@ -27,7 +27,7 @@ process.on('uncaughtException', (err) => {
   process.exit(1);
 });
 process.on('unhandledRejection', (err) => {
-  noteExitReason(`promesse rejetée non interceptée : ${err?.stack || err}`);
-  process.exit(1);
+  // Journalisée sans arrêter le service : une promesse oubliée ne doit pas couper un live.
+  console.error(`[service] promesse rejetée non interceptée : ${err?.stack || err}`);
 });
 console.error(`[service] démarrage (pid ${process.pid}, parent app Windows : ${process.env.SUNDAY_PARENT_STDIN === '1' ? 'oui' : 'non'})`);

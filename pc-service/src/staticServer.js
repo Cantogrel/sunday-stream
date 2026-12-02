@@ -25,7 +25,13 @@ const CONTENT_TYPES = {
 };
 
 async function resolveFile(urlPath) {
-  const safePath = normalize(decodeURIComponent(urlPath)).replace(/^(\.\.[/\\])+/, '');
+  let decoded;
+  try {
+    decoded = decodeURIComponent(urlPath);
+  } catch {
+    return null; // pourcentage mal formé (ex. « /% ») : simple 404, jamais un plantage
+  }
+  const safePath = normalize(decoded).replace(/^(\.\.[/\\])+/, '');
   for (const dir of SEARCH_DIRS) {
     const filePath = join(dir, safePath);
     if (filePath !== dir && !filePath.startsWith(dir + sep)) continue;
@@ -116,6 +122,8 @@ const isLoopback = (req) =>
   ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) &&
   /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host || '');
 
+export const isLocalOrigin = (req) => req.headers.origin === undefined || /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.origin);
+
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type' };
 
 async function readBody(req, limit = 4096) {
@@ -128,7 +136,16 @@ async function readBody(req, limit = 4096) {
 }
 
 export function createStaticServer({ getStatus, getDiagnostics, setup, launchObs, devices, identity, listDevices, revokeDevice, service, getUpdate, checkUpdate, installUpdate, discord, shutdown, getLive }) {
-  return createServer(async (req, res) => {
+  // Une erreur dans une requête ne doit jamais tuer le service : réponse 500 et trace.
+  return createServer((req, res) => {
+    handle(req, res).catch((err) => {
+      console.error('[http] requête en échec :', err.message);
+      if (!res.headersSent) res.writeHead(500);
+      res.end();
+    });
+  });
+
+  async function handle(req, res) {
     const pathname = req.url.split('?')[0];
     const PAGES = { '/': '/index.html', '/desktop': '/desktop.html', '/setup': '/setup.html', '/app': '/shell.html', '/confirm': '/confirm.html' };
     const urlPath = PAGES[pathname] || pathname;
@@ -157,7 +174,10 @@ export function createStaticServer({ getStatus, getDiagnostics, setup, launchObs
     }
 
     if (urlPath.startsWith('/api/')) {
-      if (!isLoopback(req)) {
+      // Un navigateur joint toujours l'en-tête Origin à un POST venu d'une autre page :
+      // sans ce contrôle, n'importe quel site visité pourrait appeler ces routes (CSRF).
+      // Absent (app Windows, curl) ou local : accepté.
+      if (!isLoopback(req) || !isLocalOrigin(req)) {
         res.writeHead(403);
         return res.end('Forbidden');
       }
@@ -250,5 +270,5 @@ export function createStaticServer({ getStatus, getDiagnostics, setup, launchObs
     }
     res.writeHead(200, { 'Content-Type': CONTENT_TYPES[extname(urlPath)] || 'application/octet-stream' });
     res.end(data);
-  });
+  }
 }
