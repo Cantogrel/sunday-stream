@@ -25,6 +25,13 @@ jobs:
         with:
           node-version: 22
 
+      # Garde-fou : une release ne part pas si les tests du service ou du contrôle de taille échouent
+      # (échec rapide, avant les compilations longues).
+      - name: Tests
+        run: |
+          (cd pc-service && npm ci && npm test)
+          node --test desktop/test/check-size.test.js
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
