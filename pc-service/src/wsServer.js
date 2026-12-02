@@ -364,11 +364,13 @@ LOCAL_WS_TOKEN=${token}
       }
       case 'obs.stopStream':
 {
-        // Arrêter le live depuis l'app coupe tout : stream, enregistrement et Replay Buffer.
+        // Arrêter le live depuis l'app coupe, par défaut, tout : stream, enregistrement et Replay Buffer
+        // (les deux derniers se désactivent dans les réglages).
         await this.obs.stopStream();
+        const stream = this.discord?.settings.get().stream;
         const errs = [];
-        if (await this.obs.isRecording().catch(() => false)) await this.obs.stopRecord().catch((e) => errs.push(e.message));
-        if (await this.obs.replayBufferActive().catch(() => false)) await this.obs.stopReplayBuffer().catch((e) => errs.push(e.message));
+        if (stream?.stopRecordWithStream !== false && await this.obs.isRecording().catch(() => false)) await this.obs.stopRecord().catch((e) => errs.push(e.message));
+        if (stream?.stopReplayWithStream !== false && await this.obs.replayBufferActive().catch(() => false)) await this.obs.stopReplayBuffer().catch((e) => errs.push(e.message));
         if (errs.length) console.error('[obs] arrêt du live : enregistrement/tampon non coupé —', errs.join(' ; '));
         return;
       }

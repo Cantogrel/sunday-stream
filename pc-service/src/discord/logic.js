@@ -195,9 +195,9 @@ export const DEFAULT_SETTINGS = {
     hourEnd: 23,
     startingScene: 'Démarrage',
   },
-  clips: { threshold: 0.75, keepSeconds: 45, cooldownSeconds: 90, stopWithStream: false, hotkey: 'Ctrl+Alt+C', folder: '', voiceInputs: [], useActivity: true, auto: true },
+  clips: { threshold: 0.75, keepSeconds: 45, cooldownSeconds: 90, stopWithStream: false, hotkey: 'Ctrl+Alt+C', folder: '', voiceInputs: [], useActivity: true, auto: true, slashUserIds: [], slashCooldownSeconds: 60 },
   // Micro de référence du stream : mémorisé une fois, vérifié et remis en place tout seul (micGuard.js).
-  stream: { micInput: '', micDeviceId: '', micTracks: null, micGuard: true, recordWithStream: true },
+  stream: { micInput: '', micDeviceId: '', micTracks: null, micGuard: true, recordWithStream: true, stopRecordWithStream: true, stopReplayWithStream: true },
 };
 
 // 0 est une valeur valide (contrairement à l'ancien `or` Python).
@@ -234,6 +234,9 @@ export function normalizeSettings(raw = {}) {
       voiceInputs: Array.isArray(c.voiceInputs) ? c.voiceInputs.map((n) => String(n).trim()).filter(Boolean).slice(0, 8) : [],
       useActivity: c.useActivity !== false,
       auto: c.auto !== false,
+      // /clip Discord : identifiants autorisés (vide = tout le monde) et délai entre deux clips d'un même membre.
+      slashUserIds: Array.isArray(c.slashUserIds) ? [...new Set(c.slashUserIds.map(idStr).filter(Boolean))].slice(0, 50) : [],
+      slashCooldownSeconds: Number.isInteger(Number(c.slashCooldownSeconds)) && Number(c.slashCooldownSeconds) >= 0 ? Math.min(3600, Number(c.slashCooldownSeconds)) : 60,
     },
     stream: {
       micInput: String(st.micInput ?? '').trim(),
@@ -241,6 +244,9 @@ export function normalizeSettings(raw = {}) {
       micTracks: st.micTracks && typeof st.micTracks === 'object' ? st.micTracks : null,
       micGuard: st.micGuard !== false,
       recordWithStream: st.recordWithStream !== false,
+      // Arrêter le live depuis l'app coupe aussi l'enregistrement et le Replay Buffer (chacun désactivable).
+      stopRecordWithStream: st.stopRecordWithStream !== false,
+      stopReplayWithStream: st.stopReplayWithStream !== false,
     },
   };
   for (const k of Object.keys(out.modules)) out.modules[k] = Boolean(out.modules[k]);

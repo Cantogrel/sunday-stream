@@ -19,6 +19,8 @@
     }
     if (document.activeElement !== $('micOn')) $('micOn').checked = s.settings.stream.micGuard;
     if (document.activeElement !== $('recOn')) $('recOn').checked = s.settings.stream.recordWithStream;
+    if (document.activeElement !== $('stopRecOn')) $('stopRecOn').checked = s.settings.stream.stopRecordWithStream;
+    if (document.activeElement !== $('stopRbOn')) $('stopRbOn').checked = s.settings.stream.stopReplayWithStream;
     const m = s.mic;
     $('micState').textContent = !m.enabled ? 'Surveillance désactivée.'
       : !m.configured ? 'Aucun micro mémorisé.'
@@ -33,6 +35,8 @@
     refresh();
   };
   $('recOn').onchange = () => post('/api/discord/settings', { recordWithStream: $('recOn').checked });
+  $('stopRecOn').onchange = () => post('/api/discord/settings', { stopRecordWithStream: $('stopRecOn').checked });
+  $('stopRbOn').onchange = () => post('/api/discord/settings', { stopReplayWithStream: $('stopRbOn').checked });
   $('btnMicSave').onclick = async () => {
     const r = await post('/api/mic/remember', { input: $('micSel').value });
     $('micState').textContent = r.ok ? 'Micro mémorisé.' : r.error;
