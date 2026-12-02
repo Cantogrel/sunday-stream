@@ -65,3 +65,11 @@ test('une requête sans Origin (app Windows) ou avec Origin locale reste accept�
     assert.equal(shutdowns(), 1);
   });
 });
+
+test('les pages servies portent une CSP anti-intégration et nosniff', async () => {
+  await withServer(async (base) => {
+    const r = await fetch(`${base}/desktop`);
+    assert.match(r.headers.get('content-security-policy') || '', /frame-ancestors 'self'/);
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  });
+});
