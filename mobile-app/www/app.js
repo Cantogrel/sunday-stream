@@ -157,6 +157,9 @@ function connect() {
     if (app.ws !== ws) return; // ancienne connexion remplacée : ne rien défaire
     setConnected(false);
     log(`[connexion] fermée (code=${e.code} ${e.reason || ''})`);
+    // Les commandes en attente n'auront jamais de réponse : on les échoue (sinon « Chargement… » reste bloqué).
+    for (const p of app.pending.values()) p.reject(new Error('connexion perdue'));
+    app.pending.clear();
     // 4003 : token refusé (jumelage révoqué sur le PC, ou PC réinitialisé).
     // Réessayer en boucle n'y changerait rien.
     if (e.code === 4003 && !app.manualDisconnect) {
@@ -661,7 +664,16 @@ async function fetchScreenshot() {
 // Rejoué une fois à la connexion (voir wsServer.js) — jamais de notif sur
 // du contenu déjà passé, seule l'activité live doit alerter.
 function applyChatHistory(messages) {
-  for (const m of messages) appendChatMessage(m);
+  for (const m of messages) {
+    // Le PC renvoie tout l'historique à chaque (re)connexion : un message déjà affiché n'est pas
+    // ajouté une seconde fois (seule une suppression survenue pendant la coupure est répercutée).
+    const known = m.id != null ? app.chatMessagesById.get(String(m.id)) : null;
+    if (known) {
+      if (m.deleted && !known.deleted) markMessageDeleted(m.id, { reason: m.reason, duration: m.duration });
+      continue;
+    }
+    appendChatMessage(m);
+  }
 }
 
 function onChatMessage(msg) {
@@ -821,8 +833,8 @@ $('chatForm').addEventListener('submit', (e) => {
   const input = $('chatInput');
   const text = input.value.trim();
   if (!text) return;
-  cmd('chat.send', { message: text }).catch((err) => toast(err.message));
-  input.value = '';
+  // Le champ n'est vidé qu'une fois le message parti : en cas d'échec le texte reste à renvoyer.
+  cmd('chat.send', { message: text }).then(() => { if (input.value.trim() === text) input.value = ''; }).catch((err) => toast(err.message));
 });
 
 // ---------- pont natif (Phase 4) ----------
