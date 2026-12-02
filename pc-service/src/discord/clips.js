@@ -1,7 +1,7 @@
 import { StreamHistory } from './history.js';
 import { ClipLearner } from './learning.js';
 import { EventEmitter } from 'node:events';
-import { copyFileSync, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { AttachmentBuilder, EmbedBuilder } from 'discord.js';
@@ -12,6 +12,7 @@ import { CLIP_STATUS, clipDescription, clipFooter, computeClipStatus, parseClipF
 
 export const CLIPS_DIR = join(DATA_DIR, 'clips');
 export const DEFAULT_CLIPS_FOLDER = join(homedir(), 'Videos', 'Sunday Stream Clips');
+export const CLIP_ID_RE = /^\d{15,25}$/; // id de message Discord : seul nom de fichier accepté par la bibliothèque
 const CALIBRATION_MS = 3 * 60_000;
 const CALIBRATION_SEEDED_MS = 90_000; // niveau habituel déjà connu d'un stream précédent
 const MIC_RE = /mic|micro|aux|voix|voice/i;
@@ -426,6 +427,62 @@ export class ClipsModule extends EventEmitter {
     mkdirSync(CLIPS_DIR, { recursive: true });
     copyFileSync(path, join(CLIPS_DIR, `${msg.id}${extname(path)}`));
     return msg.id;
+  }
+
+  // ---- bibliothèque (page « Clips ») : le dossier CLIPS_DIR fait office d'index (un fichier = un clip,
+  // nommé par l'id du message Discord). shortcut: pas d'index séparé, l'état Discord est relu (cache 60 s)
+  // pour les 30 clips les plus récents seulement ; à revoir si la bibliothèque devient grande.
+  clipFile(id) {
+    if (!CLIP_ID_RE.test(String(id)) || !existsSync(CLIPS_DIR)) return null;
+    const name = readdirSync(CLIPS_DIR, { withFileTypes: true }).find((e) => e.isFile() && basename(e.name, extname(e.name)) === id)?.name;
+    return name ? join(CLIPS_DIR, name) : null;
+  }
+
+  async _discordInfo(id) {
+    const hit = this._infoCache?.get(id);
+    if (hit && Date.now() - hit.at < 60_000) return hit.info;
+    let info = { status: 'unknown' };
+    try {
+      const d = this.settings.get().discord;
+      const channel = await this.bot.client.channels.fetch(d.clipsChannelId);
+      const msg = await channel.messages.fetch(id);
+      const footer = parseClipFooter(msg.embeds[0]?.footer?.text);
+      info = { status: footer?.status ?? 'unknown', link: `https://discord.com/channels/${channel.guildId}/${channel.id}/${id}` };
+    } catch (err) {
+      info = { status: err.code === 10008 ? 'deleted' : 'unknown' }; // 10008 : message supprimé sur Discord
+    }
+    (this._infoCache ??= new Map()).set(id, { at: Date.now(), info });
+    return info;
+  }
+
+  async library() {
+    if (!existsSync(CLIPS_DIR)) return [];
+    const files = readdirSync(CLIPS_DIR, { withFileTypes: true }).filter((e) => e.isFile() && CLIP_ID_RE.test(basename(e.name, extname(e.name))))
+      .map((e) => ({ id: basename(e.name, extname(e.name)), ext: extname(e.name).slice(1), ...(({ size, mtimeMs }) => ({ size, at: Math.round(mtimeMs) }))(statSync(join(CLIPS_DIR, e.name))) }))
+      .sort((a, b) => b.at - a.at);
+    const online = this.bot.ready && Boolean(this.settings.get().discord.clipsChannelId);
+    return Promise.all(files.map(async (f, i) => ({ ...f, ...(online && i < 30 ? await this._discordInfo(f.id) : { status: 'unknown' }) })));
+  }
+
+  // Supprime la copie locale ; avec `discord`, le message du salon aussi. L'original du dossier
+  // des clips n'est jamais touché (c'est à l'utilisateur de le supprimer).
+  async deleteClip(id, { discord = false } = {}) {
+    const file = this.clipFile(id);
+    if (!file) return { ok: false, error: 'Clip introuvable.' };
+    let discordDeleted = false;
+    if (discord) {
+      try {
+        const channel = await this.bot.client.channels.fetch(this.settings.get().discord.clipsChannelId);
+        await channel.messages.delete(id);
+        discordDeleted = true;
+      } catch (err) {
+        if (err.code !== 10008) return { ok: false, error: `Message Discord non supprimé (${err.message}) : clip conservé.` };
+      }
+    }
+    unlinkSync(file);
+    this._infoCache?.delete(id);
+    this.bot.log(`(clips) clip ${id} supprimé depuis l'app${discordDeleted ? ' (message Discord compris)' : ''}.`);
+    return { ok: true, discordDeleted };
   }
 
   // ---- vote (contrat §8.2) : état entièrement dérivé de Discord ----
