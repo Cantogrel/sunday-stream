@@ -1,12 +1,13 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // Le dossier de données est lu à l'import de paths.js : on le fixe AVANT tout import du service.
 const dir = mkdtempSync(join(tmpdir(), 'sunday-secrets-'));
 process.env.SUNDAY_DATA_DIR = dir;
+after(() => rmSync(dir, { recursive: true, force: true }));
 const { loadSecrets, saveSecrets } = await import('../src/secureStore.js');
 
 test('secureStore : relecture en cache, copie isolée, invalidation quand le fichier change', async () => {
