@@ -35,6 +35,7 @@ export class TokenManager extends EventEmitter {
 
   async start() {
     if (!this.hasTokens) throw new Error('aucun jeton Twitch (connexion à faire dans l’assistant)');
+    this._stopped = false; // un start() explicite après stop() relance les refresh
     try {
       const res = await fetch(VALIDATE_URL, {
         headers: { Authorization: `OAuth ${this.accessToken}` },
