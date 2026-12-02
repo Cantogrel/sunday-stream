@@ -30,10 +30,12 @@ export class TokenManager extends EventEmitter {
   setTokens({ accessToken, refreshToken }) {
     this.accessToken = accessToken;
     this.refreshToken = refreshToken;
+    if (accessToken) this._stopped = false; // nouveaux jetons (reconnexion) : les refresh peuvent reprendre
   }
 
   async start() {
     if (!this.hasTokens) throw new Error('aucun jeton Twitch (connexion à faire dans l’assistant)');
+    this._stopped = false; // un start() explicite après stop() relance les refresh
     try {
       const res = await fetch(VALIDATE_URL, {
         headers: { Authorization: `OAuth ${this.accessToken}` },
@@ -112,6 +114,7 @@ export class TokenManager extends EventEmitter {
 
   _arm(delayMs) {
     if (this._timer) clearTimeout(this._timer);
+    if (this._stopped) return; // arrêt demandé : un refresh en vol qui échoue ne doit pas se réarmer
     this._timer = setTimeout(() => {
       this.refresh().catch((err) => {
         console.error('[twitch] refresh automatique échoué:', err.message);
@@ -134,6 +137,7 @@ export class TokenManager extends EventEmitter {
   }
 
   stop() {
+    this._stopped = true;
     if (this._timer) clearTimeout(this._timer);
   }
 }

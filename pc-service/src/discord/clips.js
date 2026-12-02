@@ -18,6 +18,14 @@ const MIC_RE = /mic|micro|aux|voix|voice/i;
 const OK_EMOJI = '✅';
 const KO_EMOJI = '❌';
 
+// Qui peut lancer /clip, et à quelle cadence (réglages « slashUserIds » et « slashCooldownSeconds »).
+export function slashDecision({ cfg, userId, last, now }) {
+  if (cfg.slashUserIds.length && !cfg.slashUserIds.includes(userId)) return { ok: false, message: "⛔ Tu n'es pas autorisé à utiliser /clip." };
+  const waitMs = cfg.slashCooldownSeconds * 1000 - (now - (last ?? -Infinity));
+  if (waitMs > 0) return { ok: false, message: `⏳ Patiente encore ${Math.ceil(waitMs / 1000)} s avant un nouveau clip.` };
+  return { ok: true };
+}
+
 // OBS crée le fichier avant d'avoir fini de l'écrire : on attend que sa taille se stabilise
 // avant de le déplacer ou de l'envoyer (sinon Discord reçoit un clip tronqué).
 // Un clip automatique n'est sauvegardé qu'une fois le moment terminé : le score doit être retombé
@@ -479,6 +487,11 @@ export class ClipsModule extends EventEmitter {
     if (!i.isChatInputCommand() || i.commandName !== 'clip') return;
     // Une seule machine répond : celle qui diffuse vers la chaîne.
     if (!this.enabled || !this.obs.connected || !this.obs.streaming) return;
+    const cfg = this.settings.get().clips;
+    this._slashLast ??= new Map();
+    const verdict = slashDecision({ cfg, userId: i.user.id, last: this._slashLast.get(i.user.id), now: Date.now() });
+    if (!verdict.ok) return void (await i.reply({ content: verdict.message, ephemeral: true }));
+    this._slashLast.set(i.user.id, Date.now());
     await i.deferReply({ ephemeral: true });
     const r = await this.trigger({ source: `/clip (${i.user.username})` });
     await i.editReply(r.ok ? '🎬 Clip enregistré, il arrive dans le salon des clips.' : `⚠️ ${r.error}`);

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA_DIR } from './paths.js';
 
@@ -30,12 +30,23 @@ async function readBlob(file) {
   return JSON.parse(json);
 }
 
+// Déchiffrer coûte un processus PowerShell : le contenu est gardé en mémoire tant que le fichier n'a pas
+// changé (date de modification). Une autre instance du service qui réécrit le fichier est donc bien relue.
+let cache = null; // { mtime, data }
+const mtimeOf = (file) => {
+  try { return statSync(file).mtimeMs; } catch { return null; }
+};
+
 // Fichier illisible (écriture interrompue, corruption) : repli sur la copie précédente.
 export async function loadSecrets() {
+  const mtime = mtimeOf(SECRETS_FILE);
+  if (cache && mtime !== null && cache.mtime === mtime) return structuredClone(cache.data);
   for (const file of [SECRETS_FILE, BACKUP_FILE]) {
     if (!existsSync(file)) continue;
     try {
-      return await readBlob(file);
+      const data = await readBlob(file);
+      if (file === SECRETS_FILE && mtime !== null) cache = { mtime, data: structuredClone(data) };
+      return data;
     } catch (err) {
       console.error(`[secrets] lecture impossible (${file}):`, err.message);
     }
@@ -51,6 +62,7 @@ export async function saveSecrets(data) {
   writeFileSync(tmp, blob);
   if (existsSync(SECRETS_FILE)) copyFileSync(SECRETS_FILE, BACKUP_FILE);
   renameSync(tmp, SECRETS_FILE);
+  cache = { mtime: mtimeOf(SECRETS_FILE), data: structuredClone(data) };
 }
 
 // Mise à jour partielle : fusionne avec l'existant.
