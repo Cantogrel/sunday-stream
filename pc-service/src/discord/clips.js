@@ -1,16 +1,17 @@
 import { StreamHistory } from './history.js';
 import { ClipLearner } from './learning.js';
 import { EventEmitter } from 'node:events';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { AttachmentBuilder, EmbedBuilder } from 'discord.js';
 import { DATA_DIR } from '../paths.js';
 import { MIC_INPUT_NAME } from '../obs.js';
 import { EmotionDetector, VoiceGate, activityLevel, dbOf } from './moments.js';
-import { CLIP_STATUS, clipDescription, clipFooter, computeClipStatus, parseClipFooter } from './logic.js';
+import { CLIP_STATUS, VOTES_FIELD, clipDescription, clipFooter, computeClipStatus, parseClipFooter, parseVotes, votesLine } from './logic.js';
 
 export const CLIPS_DIR = join(DATA_DIR, 'clips');
+const VOTES_FILE = join(DATA_DIR, 'clip-app-votes.json');
 export const DEFAULT_CLIPS_FOLDER = join(homedir(), 'Videos', 'Sunday Stream Clips');
 export const CLIP_ID_RE = /^\d{15,25}$/; // id de message Discord : seul nom de fichier accepté par la bibliothèque
 const CALIBRATION_MS = 3 * 60_000;
@@ -447,7 +448,7 @@ export class ClipsModule extends EventEmitter {
       const channel = await this.bot.client.channels.fetch(d.clipsChannelId);
       const msg = await channel.messages.fetch(id);
       const footer = parseClipFooter(msg.embeds[0]?.footer?.text);
-      info = { status: footer?.status ?? 'unknown', link: `https://discord.com/channels/${channel.guildId}/${channel.id}/${id}` };
+      info = { status: footer?.status ?? 'unknown', votes: parseVotes(msg.embeds[0]), appVote: this._appVotes()[id] ?? null, link: `https://discord.com/channels/${channel.guildId}/${channel.id}/${id}` };
     } catch (err) {
       info = { status: err.code === 10008 ? 'deleted' : 'unknown' }; // 10008 : message supprimé sur Discord
     }
@@ -509,28 +510,52 @@ export class ClipsModule extends EventEmitter {
     const embed = message.embeds[0];
     const info = parseClipFooter(embed?.footer?.text);
     if (!info) return;
-    const guild = message.guild;
-    const count = async (name) => {
-      const r = message.reactions.cache.find((x) => x.emoji.name === name);
-      if (!r) return 0;
-      const users = await r.users.fetch();
-      let n = 0;
-      for (const u of users.values()) {
-        if (u.bot) continue;
-        const m = await guild.members.fetch(u.id).catch(() => null);
-        if (m?.permissions.has('Administrator')) n += 1;
-      }
-      return n;
-    };
-    const next = computeClipStatus(info.status, { approvals: await count(OK_EMOJI), vetoes: await count(KO_EMOJI) });
-    if (next === info.status) return;
-    await this._applyStatus(message, embed, info.status, next);
+    await this._syncMessage(message);
   }
 
-  // Titre, couleur et pied réécrits ; la description (score) est conservée.
-  async _applyStatus(message, embed, prev, next) {
-    const updated = EmbedBuilder.from(embed).setTitle(CLIP_STATUS[next].label).setColor(CLIP_STATUS[next].color).setFooter({ text: clipFooter(message.id, next) });
+  // Votes qui comptent : réactions des administrateurs + vote donné depuis l'app (compté comme un
+  // administrateur, sauf si le propriétaire a déjà réagi lui-même sur Discord : jamais deux fois).
+  async _tally(message) {
+    const guild = message.guild;
+    const owner = this.settings.get().discord.userId;
+    const count = async (name) => {
+      const r = message.reactions.cache.find((x) => x.emoji.name === name);
+      let n = 0;
+      let ownerCounted = false;
+      if (r) {
+        const users = await r.users.fetch();
+        for (const u of users.values()) {
+          if (u.bot) continue;
+          const m = await guild.members.fetch(u.id).catch(() => null);
+          if (m?.permissions.has('Administrator')) { n += 1; if (u.id === owner) ownerCounted = true; }
+        }
+      }
+      return { n, ownerCounted };
+    };
+    const ok = await count(OK_EMOJI);
+    const ko = await count(KO_EMOJI);
+    const app = this._appVotes()[message.id];
+    return { approvals: ok.n + (app === 'ok' && !ok.ownerCounted && !ko.ownerCounted ? 1 : 0), vetoes: ko.n + (app === 'ko' && !ok.ownerCounted && !ko.ownerCounted ? 1 : 0) };
+  }
+
+  // Recalcule l'état et le décompte depuis Discord + vote de l'app, et réécrit le message si quelque chose a changé.
+  async _syncMessage(message) {
+    const embed = message.embeds[0];
+    const info = parseClipFooter(embed?.footer?.text);
+    if (!info) return null;
+    const votes = await this._tally(message);
+    const next = computeClipStatus(info.status, votes);
+    const shown = parseVotes(embed);
+    if (next !== info.status || shown.approvals !== votes.approvals || shown.vetoes !== votes.vetoes) await this._applyStatus(message, embed, info.status, next, votes);
+    return { status: next, ...votes };
+  }
+
+  // Titre, couleur, pied et décompte réécrits ; la description (score) est conservée.
+  async _applyStatus(message, embed, prev, next, votes) {
+    const fields = [...(embed.fields || []).filter((f) => f.name !== VOTES_FIELD), { name: VOTES_FIELD, value: votesLine(votes), inline: false }];
+    const updated = EmbedBuilder.from(embed).setTitle(CLIP_STATUS[next].label).setColor(CLIP_STATUS[next].color).setFooter({ text: clipFooter(message.id, next) }).setFields(fields);
     await message.edit({ embeds: [updated] });
+    if (next === prev) return;
     this.bot.log(`(clips) clip ${message.id} : ${prev} -> ${next}`);
     this.history.vote(message.id, next);
     if (this.learner.vote(message.id, next)) {
@@ -538,19 +563,34 @@ export class ClipsModule extends EventEmitter {
     }
   }
 
-  // Validation ou refus décidé depuis l'app (le propriétaire fait office d'administrateur).
-  async setClipStatus(id, next) {
+  // Votes donnés depuis l'app : { idDuClip: 'ok' | 'ko' }, gardés dans le dossier de données.
+  _appVotes() {
+    if (!this._votes) {
+      try { this._votes = JSON.parse(readFileSync(VOTES_FILE, 'utf8')); } catch { this._votes = {}; }
+    }
+    return this._votes;
+  }
+
+  // Le propriétaire vote depuis l'app : même règle que sur Discord (2 ✅ valident, 1 🚫 refuse), même décompte.
+  async voteFromApp(id, choice) {
     if (!this.clipFile(id)) return { ok: false, error: 'Clip introuvable.' };
-    if (next !== 'validated' && next !== 'vetoed') return { ok: false, error: 'État inconnu.' };
+    if (choice !== 'ok' && choice !== 'ko') return { ok: false, error: 'Vote inconnu.' };
     try {
       const channel = await this.bot.client.channels.fetch(this.settings.get().discord.clipsChannelId);
       const message = await channel.messages.fetch(id);
-      const embed = message.embeds[0];
-      const info = parseClipFooter(embed?.footer?.text);
-      if (!info) return { ok: false, error: "Ce message n'est pas un clip du bot." };
-      if (info.status !== next) await this._applyStatus(message, embed, info.status, next);
-      this._infoCache?.delete(id);
-      return { ok: true, status: next };
+      if (!parseClipFooter(message.embeds[0]?.footer?.text)) return { ok: false, error: "Ce message n'est pas un clip du bot." };
+      const votes = this._appVotes();
+      const before = votes[id];
+      votes[id] = choice;
+      try {
+        writeFileSync(VOTES_FILE, JSON.stringify(votes));
+        const r = await this._syncMessage(message);
+        this._infoCache?.delete(id);
+        return { ok: true, ...r };
+      } catch (err) {
+        if (before) votes[id] = before; else delete votes[id];
+        throw err;
+      }
     } catch (err) {
       return { ok: false, error: `Discord injoignable (${err.message}).` };
     }

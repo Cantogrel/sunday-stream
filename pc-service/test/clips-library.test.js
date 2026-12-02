@@ -17,7 +17,7 @@ const { clipFooter } = await import('../src/discord/logic.js');
 const { createStaticServer } = await import('../src/staticServer.js');
 
 const ID = '1182233098474238013';
-const settings = { get: () => normalizeSettings({ modules: { discord: true, clips: true }, discord: { userId: '1', voiceChannelId: '2', clipsChannelId: '44444' } }), hasToken: async () => true, getToken: async () => 'x' };
+const settings = { get: () => normalizeSettings({ modules: { discord: true, clips: true }, discord: { userId: '11111', voiceChannelId: '2', clipsChannelId: '44444' } }), hasToken: async () => true, getToken: async () => 'x' };
 
 function setup({ fetchMessage, ffmpeg = null } = {}) {
   const obs = Object.assign(new EventEmitter(), { connected: true, streaming: true });
@@ -103,15 +103,37 @@ test('rognage : la copie est remplacée, bornes invalides refusées, original du
   assert.equal((await clips.trimLibraryClip('../x', 1, 2)).ok, false);
 });
 
-test('valider / refuser depuis l’app réécrit le message du salon', async () => {
+test('vote depuis l’app : même décompte que Discord (2 ✅ valident, 1 🚫 refuse), jamais compté deux fois', async () => {
   const edits = [];
-  const msg = { id: ID, embeds: [new EmbedBuilder().setTitle('t').setFooter({ text: clipFooter(ID, 'pending') }).toJSON()], edit: async (p) => edits.push(p.embeds[0].toJSON()) };
-  const { clips } = setup({ fetchMessage: async () => msg });
-  assert.deepEqual(await clips.setClipStatus(ID, 'validated'), { ok: true, status: 'validated' });
-  assert.equal(edits.length, 1);
-  assert.match(edits[0].footer.text, /validated/);
-  assert.equal((await clips.setClipStatus(ID, 'nimporte')).ok, false);
-  assert.equal((await clips.setClipStatus('42', 'validated')).ok, false);
+  const admin = (id) => ({ id, bot: false });
+  const react = (name, ids) => ({ emoji: { name }, users: { fetch: async () => new Map(ids.map((i) => [i, admin(i)])) } });
+  const mk = (reactions) => ({
+    id: ID, guild: { members: { fetch: async () => ({ permissions: { has: () => true } }) } },
+    reactions: { cache: { find: (f) => reactions.find(f) } },
+    embeds: [new EmbedBuilder().setTitle('t').setFooter({ text: clipFooter(ID, 'pending') }).toJSON()],
+    edit: async (p) => { edits.push(p.embeds[0].toJSON()); },
+  });
+  // 1 admin Discord ✅ + vote app ✅ = 2 → validé, décompte écrit dans le message
+  let { clips } = setup({ fetchMessage: async () => mk([react('✅', ['A'])]) });
+  let r = await clips.voteFromApp(ID, 'ok');
+  assert.deepEqual([r.ok, r.status, r.approvals, r.vetoes], [true, 'validated', 2, 0]);
+  assert.match(edits.at(-1).fields.find((f) => f.name === 'Votes').value, /✅ 2\/2 · 🚫 0\/1/);
+  assert.match(edits.at(-1).footer.text, /validated/);
+  // seul : 1/2, toujours en attente
+  ({ clips } = setup({ fetchMessage: async () => mk([]) }));
+  r = await clips.voteFromApp('1182233098474238021', 'ok');
+  assert.equal(r.ok, false); // pas de copie locale pour cet id
+  r = await clips.voteFromApp(ID, 'ok');
+  assert.deepEqual([r.status, r.approvals], ['pending', 1]);
+  // le propriétaire a déjà réagi sur Discord : le vote de l'app ne double pas
+  ({ clips } = setup({ fetchMessage: async () => mk([react('✅', ['11111'])]) }));
+  r = await clips.voteFromApp(ID, 'ok');
+  assert.equal(r.approvals, 1);
+  // 🚫 depuis l'app : refus immédiat
+  ({ clips } = setup({ fetchMessage: async () => mk([]) }));
+  r = await clips.voteFromApp(ID, 'ko');
+  assert.deepEqual([r.status, r.vetoes], ['vetoed', 1]);
+  assert.equal((await clips.voteFromApp(ID, 'nimporte')).ok, false);
 });
 
 test('republication : publie la copie comme nouveau message', async () => {

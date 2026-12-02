@@ -168,8 +168,8 @@ export function createDiscordModules({ obs }) {
       case 'POST /api/clips/republish':
         return clips.republishClip(String(body.id || ''));
 
-      case 'POST /api/clips/status':
-        return clips.setClipStatus(String(body.id || ''), body.status);
+      case 'POST /api/clips/vote':
+        return clips.voteFromApp(String(body.id || ''), body.vote);
 
       case 'POST /api/clips/trigger':
         return clips.trigger({ source: 'bouton' });

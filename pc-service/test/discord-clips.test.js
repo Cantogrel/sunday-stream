@@ -123,13 +123,16 @@ test('vote : 2 ✅ d\'admins distincts valident, description conservée', async 
 });
 
 test('vote : 1 seul ✅, non-admins et bots ne comptent pas', async () => {
-  assert.equal(await vote('pending', { ok: [a('1'), { id: '2' }, { id: '3', admin: true, bot: true }] }), undefined);
+  // état inchangé (en attente), mais le décompte du message suit : seul le ✅ de l'admin compte
+  const e = await vote('pending', { ok: [a('1'), { id: '2' }, { id: '3', admin: true, bot: true }] });
+  assert.equal(e.footer.text, 'sundaybot|clip|555|pending');
+  assert.equal(e.fields.find((f) => f.name === 'Votes').value, '✅ 1/2 · 🚫 0/1');
 });
 
 test('vote : un ❌ d\'admin refuse définitivement', async () => {
   const e = await vote('pending', { ok: [a('1'), a('2')], ko: [a('3')] });
   assert.equal(e.footer.text, 'sundaybot|clip|555|vetoed');
-  assert.equal(await vote('vetoed', { ok: [a('1'), a('2')] }), undefined);
+  assert.equal((await vote('vetoed', { ok: [a('1'), a('2')] })).footer.text, 'sundaybot|clip|555|vetoed'); // reste refusé
 });
 
 test('vote : validé ne revient pas à pending quand des ✅ sont retirés', async () => {
