@@ -557,25 +557,98 @@ export class ClipsModule extends EventEmitter {
   }
 
   // Rognage d'un clip de la bibliothèque : remplace la copie de l'app (l'original du dossier des clips reste intact).
+    // ---- vote (contrat §8.2) : état entièrement dérivé de Discord ----
+  _attach(client) {
+    const onReaction = (reaction) => this._syncFromReaction(reaction).catch((e) => this.bot.log(`(clips) vote : ${e.message}`));
+    client.on('messageReactionAdd', onReaction);
+    client.on('messageReactionRemove', onReaction);
+    client.on('interactionCreate', (i) => this._onInteraction(i).catch((e) => this.bot.log(`(clips) /clip : ${e.message}`)));
+    client.once('clientReady', () => this._registerCommand(client));
+  }
+
+  async _syncFromReaction(reaction) {
+    if (reaction.partial) reaction = await reaction.fetch();
+    const emoji = reaction.emoji.name;
+    if (emoji !== OK_EMOJI && emoji !== KO_EMOJI) return;
+    let message = reaction.message;
+    if (message.partial) message = await message.fetch();
+    if (message.channelId !== this.settings.get().discord.clipsChannelId) return;
+    if (message.author?.id !== this.bot.client.user.id) return;
+    const embed = message.embeds[0];
+    const info = parseClipFooter(embed?.footer?.text);
+    if (!info) return;
+    const guild = message.guild;
+    const count = async (name) => {
+      const r = message.reactions.cache.find((x) => x.emoji.name === name);
+      if (!r) return 0;
+      const users = await r.users.fetch();
+      let n = 0;
+      for (const u of users.values()) {
+        if (u.bot) continue;
+        const m = await guild.members.fetch(u.id).catch(() => null);
+        if (m?.permissions.has('Administrator')) n += 1;
+      }
+      return n;
+    };
+    const next = computeClipStatus(info.status, { approvals: await count(OK_EMOJI), vetoes: await count(KO_EMOJI) });
+    if (next === info.status) return;
+    await this._applyStatus(message, embed, info.status, next);
+  }
+
+  // Titre, couleur et pied réécrits ; la description (score) est conservée.
+  async _applyStatus(message, embed, prev, next) {
+    const updated = EmbedBuilder.from(embed).setTitle(CLIP_STATUS[next].label).setColor(CLIP_STATUS[next].color).setFooter({ text: clipFooter(message.id, next) });
+    await message.edit({ embeds: [updated] });
+    this.bot.log(`(clips) clip ${message.id} : ${prev} -> ${next}`);
+    this.history.vote(message.id, next);
+    if (this.learner.vote(message.id, next)) {
+      this.bot.log(`(clips) apprentissage : clip ${next === 'validated' ? 'validé' : 'refusé'} — seuil effectif ${this.threshold.toFixed(2)}.`);
+    }
+  }
+
+  // Validation ou refus décidé depuis l'app (le propriétaire fait office d'administrateur).
+  async setClipStatus(id, next) {
+    if (!this.clipFile(id)) return { ok: false, error: 'Clip introuvable.' };
+    if (next !== 'validated' && next !== 'vetoed') return { ok: false, error: 'État inconnu.' };
+    try {
+      const channel = await this.bot.client.channels.fetch(this.settings.get().discord.clipsChannelId);
+      const message = await channel.messages.fetch(id);
+      const embed = message.embeds[0];
+      const info = parseClipFooter(embed?.footer?.text);
+      if (!info) return { ok: false, error: "Ce message n'est pas un clip du bot." };
+      if (info.status !== next) await this._applyStatus(message, embed, info.status, next);
+      this._infoCache?.delete(id);
+      return { ok: true, status: next };
+    } catch (err) {
+      return { ok: false, error: `Discord injoignable (${err.message}).` };
+    }
+  }
+
+  // Rognage d'un clip de la bibliothèque : remplace la copie de l'app (l'original du dossier des clips reste intact).
   async trimLibraryClip(id, start, end) {
     const file = this.clipFile(id);
     if (!file) return { ok: false, error: 'Clip introuvable.' };
     if (!this.ffmpeg?.cut) return { ok: false, error: 'ffmpeg indisponible.' };
-    if (this.busy) return { ok: false, error: 'Un clip est déjà en cours de traitement.' };
-    this.busy = true;
+    if (this._editing) return { ok: false, error: 'Une modification de clip est déjà en cours.' };
+    this._editing = true;
     const out = join(CLIPS_DIR, `${id}.cut.mp4`);
     try {
       const kept = await this.ffmpeg.cut(file, out, { start: Number(start), end: Number(end) });
       const dest = join(CLIPS_DIR, `${id}.mp4`);
-      if (file !== dest) unlinkSync(file);
-      renameSync(out, dest); // remplace la copie précédente
+      try {
+        renameSync(out, dest); // remplace la copie précédente
+      } catch (err) {
+        if (err.code === 'EBUSY' || err.code === 'EPERM') throw new Error('Fichier encore utilisé : réessaie dans un instant.');
+        throw err;
+      }
+      if (file !== dest) unlinkSync(file); // après le remplacement : jamais de copie perdue
       this.bot.log(`(clips) clip ${id} rogné : ${Number(start).toFixed(1)} s → ${Number(end).toFixed(1)} s.`);
       return { ok: true, duration: kept };
     } catch (err) {
       rmSync(out, { force: true });
       return { ok: false, error: err.message };
     } finally {
-      this.busy = false;
+      this._editing = false;
     }
   }
 
@@ -584,8 +657,8 @@ export class ClipsModule extends EventEmitter {
     const file = this.clipFile(id);
     if (!file) return { ok: false, error: 'Clip introuvable.' };
     if (!this.bot.ready || !this.settings.get().discord.clipsChannelId) return { ok: false, error: "Le bot Discord n'est pas connecté." };
-    if (this.busy) return { ok: false, error: 'Un clip est déjà en cours de traitement.' };
-    this.busy = true;
+    if (this._editing) return { ok: false, error: 'Une modification de clip est déjà en cours.' };
+    this._editing = true;
     try {
       const newId = await this.publish(file, { score: 0, mic: 0, speech: 0, input: 0 });
       this.bot.log(`(clips) clip ${id} republié : nouveau message ${newId}.`);
@@ -593,7 +666,7 @@ export class ClipsModule extends EventEmitter {
     } catch (err) {
       return { ok: false, error: err.message };
     } finally {
-      this.busy = false;
+      this._editing = false;
     }
   }
 
