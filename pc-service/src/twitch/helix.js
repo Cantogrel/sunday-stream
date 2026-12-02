@@ -62,6 +62,8 @@ export class HelixClient {
   }
 
   async deleteChatMessage(messageId) {
+    // Un id vide ferait supprimer TOUT le chat (DELETE sans message_id) : on n'accepte qu'un UUID Twitch.
+    if (typeof messageId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(messageId)) throw new Error('identifiant de message invalide');
     await this._request(
       `/moderation/chat?broadcaster_id=${this.broadcasterId}&moderator_id=${this.moderatorId}&message_id=${messageId}`,
       { method: 'DELETE' }

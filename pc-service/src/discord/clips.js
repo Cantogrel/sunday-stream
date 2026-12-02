@@ -223,7 +223,6 @@ export class ClipsModule extends EventEmitter {
     // Détection réactivée / coupée en cours de stream : le tampon de relecture suit.
     if (this._autoSeen !== this.cfg.auto) {
       const first = this._autoSeen == null;
-      this._autoSeen = this.cfg.auto;
       if (this.cfg.auto && !(await this.obs.replayBufferActive())) {
         await this.obs.startReplayBuffer();
         this.bot.log('(clips) détection reprise : Replay Buffer démarré.');
@@ -231,6 +230,8 @@ export class ClipsModule extends EventEmitter {
         await this.obs.stopReplayBuffer();
         this.bot.log('(clips) détection en pause : Replay Buffer coupé.');
       }
+      // Mémorisé seulement après réussite : un échec (timeout OBS) est retenté au cycle suivant.
+      this._autoSeen = this.cfg.auto;
     }
     const t = this.clock();
     if (this.obs.listAudioInputs && t - this._desktopAt > 60_000) await this._refreshDesktop();

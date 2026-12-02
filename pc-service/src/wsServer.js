@@ -282,6 +282,12 @@ LOCAL_WS_TOKEN=${token}
         ws.send(JSON.stringify({ type: 'error', error: `sortie audio indisponible: ${err.message}` }));
         return;
       }
+      // Le client a pu se déconnecter pendant l'ouverture du flux : ne pas compter un micro
+      // que plus personne ne fermera (le flux resterait ouvert).
+      if (ws.readyState !== ws.OPEN) {
+        if (this.activeMicCount <= 0) this.pcmPlayer.stop().catch((err) => console.error('[audio] fermeture sortie micro échouée:', err.message));
+        return;
+      }
       this.activeMicCount++;
 
       conn.micReceiver = new MicReceiver({
