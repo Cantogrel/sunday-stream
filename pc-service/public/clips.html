@@ -206,6 +206,7 @@ refresh(); setInterval(() => refresh().catch(() => {}), 2000);
 
 // ---- Mes clips ----
 const STATE = { pending: '⏳ En attente de vote', validated: '✅ Validé', vetoed: '❌ Refusé', deleted: '🗑 Supprimé sur Discord', unknown: 'État Discord inconnu' };
+const api = (url, body) => fetch(url, { method: 'POST', body: JSON.stringify(body) }).then((x) => x.json()).catch(() => ({ ok: false, error: 'Service injoignable.' }));
 const mo = (n) => (n / 1048576).toFixed(1) + ' Mo';
 async function loadLib() {
   const r = await fetch('/api/clips/library', { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
@@ -214,14 +215,36 @@ async function loadLib() {
   $('lib').innerHTML = r.clips.map((c) => `<div style="border-top:1px solid var(--border);padding:.6rem 0">
     <b>${esc(new Date(c.at).toLocaleString('fr-FR'))}</b> · ${esc(mo(c.size))} · ${esc(STATE[c.status] || STATE.unknown)}
     ${c.link ? `<a href="${esc(c.link)}" target="_blank" rel="noopener" style="color:var(--accent)">Voir sur Discord</a>` : ''}
-    <div style="margin-top:.4rem"><button class="sec" data-play="${esc(c.id)}">▶ Regarder</button> <button class="sec" data-del="${esc(c.id)}">Supprimer la copie</button>${c.status === 'deleted' || c.status === 'unknown' ? '' : ` <button class="sec" data-delall="${esc(c.id)}">Supprimer aussi sur Discord</button>`}</div>
+    <div style="margin-top:.4rem"><button class="sec" data-play="${esc(c.id)}">▶ Regarder / rogner</button> <button class="sec" data-republish="${esc(c.id)}">Republier</button>${c.status === 'pending' ? ` <button class="sec" data-ok="${esc(c.id)}">✅ Valider</button> <button class="sec" data-ko="${esc(c.id)}">❌ Refuser</button>` : ''} <button class="sec" data-del="${esc(c.id)}">Supprimer la copie</button>${c.status === 'deleted' || c.status === 'unknown' ? '' : ` <button class="sec" data-delall="${esc(c.id)}">Supprimer aussi sur Discord</button>`}</div>
     <div data-slot="${esc(c.id)}"></div></div>`).join('');
 }
 $('lib').addEventListener('click', async (e) => {
   const play = e.target.dataset?.play, alsoDiscord = Boolean(e.target.dataset?.delall), del = e.target.dataset?.del || e.target.dataset?.delall;
   if (play) {
     const slot = $('lib').querySelector(`[data-slot="${play}"]`);
-    slot.innerHTML = `<video controls autoplay style="width:100%;margin-top:.5rem;border-radius:8px" src="/api/clips/file/${encodeURIComponent(play)}"></video>`;
+    slot.innerHTML = `<video controls autoplay style="width:100%;margin-top:.5rem;border-radius:8px" src="/api/clips/file/${encodeURIComponent(play)}"></video>
+      <div class="row" style="margin-top:.4rem"><div><label>Début (s)</label><input type="number" min="0" step="0.1" value="0" data-from></div><div><label>Fin (s)</label><input type="number" min="0" step="0.1" data-to></div>
+      <button class="sec" data-trim="${esc(play)}">✂ Garder cette partie</button></div>`;
+    const v = slot.querySelector('video');
+    v.addEventListener('loadedmetadata', () => { slot.querySelector('[data-to]').value = v.duration.toFixed(1); });
+  } else if (e.target.dataset?.trim) {
+    const slot = e.target.closest('[data-slot]'), id = e.target.dataset.trim;
+    const start = Number(slot.querySelector('[data-from]').value), end = Number(slot.querySelector('[data-to]').value);
+    if (!await ui.confirm(`Garder seulement de ${start} s à ${end} s ? La copie de l'app est remplacée (l'original du dossier des clips reste intact).`, { ok: 'Rogner', danger: true })) return;
+    slot.innerHTML = ''; // libère le fichier (Windows ne remplace pas un fichier en lecture)
+    e.target.disabled = true;
+    const r = await api('/api/clips/trim', { id, start, end });
+    ui.toast(r.ok ? 'Clip rogné.' : (r.error || 'Rognage impossible.'), r.ok ? 'ok' : 'err');
+    loadLib();
+  } else if (e.target.dataset?.republish) {
+    if (!await ui.confirm('Publier cette copie comme nouveau clip dans le salon Discord ?', { ok: 'Publier' })) return;
+    const r = await api('/api/clips/republish', { id: e.target.dataset.republish });
+    ui.toast(r.ok ? 'Clip republié sur Discord.' : (r.error || 'Publication impossible.'), r.ok ? 'ok' : 'err');
+    loadLib();
+  } else if (e.target.dataset?.ok || e.target.dataset?.ko) {
+    const r = await api('/api/clips/status', { id: e.target.dataset.ok || e.target.dataset.ko, status: e.target.dataset.ok ? 'validated' : 'vetoed' });
+    ui.toast(r.ok ? 'État mis à jour sur Discord.' : (r.error || 'Échec.'), r.ok ? 'ok' : 'err');
+    loadLib();
   } else if (del) {
     if (!await ui.confirm('Supprimer ce clip de la bibliothèque de l\'app ? L\'original du dossier des clips reste en place.', { ok: 'Supprimer', danger: true })) return;
     const alsoDiscord = await ui.confirm('Supprimer aussi son message dans le salon Discord ?', { ok: 'Oui, aussi sur Discord', danger: true });

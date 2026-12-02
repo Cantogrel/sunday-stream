@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { EmbedBuilder } from 'discord.js';
 
 const dataDir = mkdtempSync(join(tmpdir(), 'ss-lib-'));
@@ -18,14 +19,14 @@ const { createStaticServer } = await import('../src/staticServer.js');
 const ID = '1182233098474238013';
 const settings = { get: () => normalizeSettings({ modules: { discord: true, clips: true }, discord: { userId: '1', voiceChannelId: '2', clipsChannelId: '44444' } }), hasToken: async () => true, getToken: async () => 'x' };
 
-function setup({ fetchMessage } = {}) {
+function setup({ fetchMessage, ffmpeg = null } = {}) {
   const obs = Object.assign(new EventEmitter(), { connected: true, streaming: true });
   const bot = new DiscordBot({ obs, settings, confirm: {} });
   bot.ready = true;
   const deleted = [];
   const channel = { id: '44444', guildId: '9', messages: { fetch: fetchMessage ?? (async () => { throw Object.assign(new Error('x'), { code: 10008 }); }), delete: async (id) => deleted.push(id) } };
   bot.client = { user: { id: 'BOT' }, channels: { fetch: async () => channel } };
-  return { clips: new ClipsModule({ obs, bot, settings, postRoll: null }), deleted };
+  return { clips: new ClipsModule({ obs, bot, settings, ffmpeg, postRoll: null }), deleted, bot };
 }
 
 mkdirSync(CLIPS_DIR, { recursive: true });
@@ -86,4 +87,40 @@ test('suppression : copie locale seule par défaut, message Discord seulement si
   assert.equal(existsSync(join(CLIPS_DIR, '1182233098474238014.mp4')), false);
   assert.equal((await clips.deleteClip('../x')).ok, false);
   assert.equal((await clips.deleteClip('1182233098474238014')).ok, false);
+});
+
+test('rognage : la copie est remplacée, bornes invalides refusées, original du dossier intact', async () => {
+  const id = '1182233098474238020';
+  writeFileSync(join(CLIPS_DIR, `${id}.mkv`), 'long');
+  const ffmpeg = { cut: async (input, out, { start, end }) => { if (end <= start) throw new Error('Bornes invalides'); writeFileSync(out, `cut ${start}-${end}`); return end - start; } };
+  const { clips } = setup({ ffmpeg });
+  assert.equal((await clips.trimLibraryClip(id, 5, 2)).ok, false);
+  assert.ok(existsSync(join(CLIPS_DIR, `${id}.mkv`))); // échec : rien n'a bougé
+  assert.deepEqual(await clips.trimLibraryClip(id, 1, 4), { ok: true, duration: 3 });
+  assert.equal(readFileSync(join(CLIPS_DIR, `${id}.mp4`), 'utf8'), 'cut 1-4');
+  assert.equal(existsSync(join(CLIPS_DIR, `${id}.mkv`)), false);
+  assert.equal(existsSync(join(CLIPS_DIR, `${id}.cut.mp4`)), false);
+  assert.equal((await clips.trimLibraryClip('../x', 1, 2)).ok, false);
+});
+
+test('valider / refuser depuis l’app réécrit le message du salon', async () => {
+  const edits = [];
+  const msg = { id: ID, embeds: [new EmbedBuilder().setTitle('t').setFooter({ text: clipFooter(ID, 'pending') }).toJSON()], edit: async (p) => edits.push(p.embeds[0].toJSON()) };
+  const { clips } = setup({ fetchMessage: async () => msg });
+  assert.deepEqual(await clips.setClipStatus(ID, 'validated'), { ok: true, status: 'validated' });
+  assert.equal(edits.length, 1);
+  assert.match(edits[0].footer.text, /validated/);
+  assert.equal((await clips.setClipStatus(ID, 'nimporte')).ok, false);
+  assert.equal((await clips.setClipStatus('42', 'validated')).ok, false);
+});
+
+test('republication : publie la copie comme nouveau message', async () => {
+  const sent = [];
+  const msg = { id: '1182233098474238099', react: async () => {}, edit: async () => {} };
+  const { clips, bot } = setup();
+  bot.client.channels.fetch = async () => ({ guild: { premiumTier: 0 }, send: async (p) => { sent.push(p); return msg; } });
+  assert.deepEqual(await clips.republishClip(ID), { ok: true, id: msg.id });
+  assert.equal(sent.length, 1);
+  assert.equal(existsSync(join(CLIPS_DIR, `${msg.id}.mp4`)), true);
+  assert.equal((await clips.republishClip('abc')).ok, false);
 });

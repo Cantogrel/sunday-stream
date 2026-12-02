@@ -162,6 +162,15 @@ export function createDiscordModules({ obs }) {
       case 'POST /api/clips/delete':
         return clips.deleteClip(String(body.id || ''), { discord: body.discord === true });
 
+      case 'POST /api/clips/trim':
+        return clips.trimLibraryClip(String(body.id || ''), body.start, body.end);
+
+      case 'POST /api/clips/republish':
+        return clips.republishClip(String(body.id || ''));
+
+      case 'POST /api/clips/status':
+        return clips.setClipStatus(String(body.id || ''), body.status);
+
       case 'POST /api/clips/trigger':
         return clips.trigger({ source: 'bouton' });
       default:

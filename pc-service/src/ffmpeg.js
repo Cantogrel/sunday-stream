@@ -151,6 +151,24 @@ export class FfmpegTool {
     }
   }
 
+  // Coupe précise (réencodage H.264/AAC) de `start` à `end` secondes vers `output`.
+  // Renvoie la durée gardée ; lève une erreur lisible si les bornes sont fausses ou si ffmpeg échoue.
+  async cut(input, output, { start, end }) {
+    const exe = await this.ensure();
+    const probe = await this.run(exe, ['-hide_banner', '-i', input], 30_000).catch((e) => ({ err: e.stderr || e.message }));
+    const { duration } = parseStreams(probe.err);
+    if (!duration) throw new Error('Durée du clip illisible.');
+    if (!(start >= 0) || !(end > start + 0.5) || end > duration + 0.5) throw new Error(`Bornes invalides : le clip dure ${duration.toFixed(1)} s, il faut 0 ≤ début < fin (au moins 0,5 s).`);
+    try {
+      await this.run(exe, ['-y', '-hide_banner', '-ss', start.toFixed(2), '-i', input, '-t', (end - start).toFixed(2), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', String(AUDIO_BPS), '-movflags', '+faststart', output], 10 * 60_000);
+      if (statSync(output).size < 1024) throw new Error('sortie vide');
+    } catch (err) {
+      rmSync(output, { force: true });
+      throw new Error(`Découpe impossible : ${err.message}`);
+    }
+    return end - start;
+  }
+
   // Rend `input` lisible dans Discord : MP4 + H.264 + AAC, sous `limitBytes`.
   // Renvoie { path, cleanup } pour le fichier à joindre, ou null si l'original convient
   // déjà (ou si la préparation est impossible : on retombe alors sur l'original).
