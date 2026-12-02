@@ -17,8 +17,8 @@ test('une exception non interceptée est tracée avec sa pile', () => {
   assert.match(r.stderr, /cause : exception non interceptée/);
 });
 
-test('une promesse rejetée non interceptée est tracée', () => {
+test('une promesse rejetée non interceptée est tracée sans arrêter le service', () => {
   const r = run("Promise.reject(new Error('rejet'));");
-  assert.equal(r.status, 1);
+  assert.equal(r.status, 0);
   assert.match(r.stderr, /promesse rejetée non interceptée : Error: rejet/);
 });
