@@ -156,6 +156,12 @@ export function createDiscordModules({ obs }) {
         history.reset();
         return { ok: true };
 
+      case 'GET /api/clips/library':
+        return { ok: true, clips: await clips.library() };
+
+      case 'POST /api/clips/delete':
+        return clips.deleteClip(String(body.id || ''), { discord: body.discord === true });
+
       case 'POST /api/clips/trigger':
         return clips.trigger({ source: 'bouton' });
       default:

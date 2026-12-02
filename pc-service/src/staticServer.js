@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { createReadStream } from 'node:fs';
+import { createReadStream, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -225,6 +225,21 @@ export function createStaticServer({ getStatus, getDiagnostics, setup, launchObs
         json({ ok: true });
         setTimeout(() => shutdown?.(), 50);
         return;
+      }
+      // Lecture d'un clip dans l'app (<video>) : fichier du dossier des clips seulement, par id validé, avec Range.
+      if (discord && urlPath.startsWith('/api/clips/file/') && req.method === 'GET') {
+        const file = discord.clips.clipFile(urlPath.slice('/api/clips/file/'.length));
+        if (!file) { res.writeHead(404); return res.end('Not found'); }
+        const { size } = statSync(file);
+        const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+        let start = 0, end = size - 1;
+        if (m && (m[1] || m[2])) {
+          if (m[1]) { start = Number(m[1]); if (m[2]) end = Math.min(end, Number(m[2])); } else { start = Math.max(0, size - Number(m[2])); }
+          if (start > end) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+        }
+        const type = { mp4: 'video/mp4', mkv: 'video/x-matroska', mov: 'video/quicktime', webm: 'video/webm' }[extname(file).slice(1).toLowerCase()] || 'application/octet-stream';
+        res.writeHead(m ? 206 : 200, { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1, 'X-Content-Type-Options': 'nosniff', ...(m && { 'Content-Range': `bytes ${start}-${end}/${size}` }) });
+        return createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res);
       }
       if (discord && (urlPath.startsWith('/api/discord') || urlPath.startsWith('/api/clips') || urlPath.startsWith('/api/mic') || urlPath === '/api/obs/inputs')) {
         let body = {};

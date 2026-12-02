@@ -39,6 +39,12 @@
     <p class="dim">Enregistre les dernières secondes du Replay Buffer d'OBS (à activer une fois : Réglages → Sortie → Enregistrement), les publie dans le salon des clips, et les admins votent : 2 ✅ = validé, 1 ❌ = refusé. Sur Discord, la commande <b>/clip</b> fait la même chose.</p>
   </section>
   <section>
+    <h2>Mes clips</h2>
+    <p class="dim" id="libInfo">…</p>
+    <div id="lib"></div>
+    <p class="dim">Copies gardées par l'app, une par clip publié. Rien n'est supprimé tout seul. Supprimer ici n'efface jamais l'original dans le dossier des clips.</p>
+  </section>
+  <section>
     <b>Détection automatique</b> <span class="dim">(niveaux sonores d'OBS pendant le stream)</span>
     <label class="check"><input type="checkbox" id="c_auto"> Détecter automatiquement les moments forts <span class="dim">(décochée : il ne reste que le bouton, le raccourci et /clip ; prend effet tout de suite)</span></label>
     <p class="dim">Score actuel <span id="sc">0</span> · max de la session <span id="mx">0</span></p>
@@ -197,6 +203,34 @@ $('btn').onclick = async () => {
   $('btn').disabled = false; ui.toast(r.ok ? 'Clip publié sur Discord.' : (r.error || 'Clip impossible.'), r.ok ? 'ok' : 'err'); refresh();
 };
 refresh(); setInterval(() => refresh().catch(() => {}), 2000);
+
+// ---- Mes clips ----
+const STATE = { pending: '⏳ En attente de vote', validated: '✅ Validé', vetoed: '❌ Refusé', deleted: '🗑 Supprimé sur Discord', unknown: 'État Discord inconnu' };
+const mo = (n) => (n / 1048576).toFixed(1) + ' Mo';
+async function loadLib() {
+  const r = await fetch('/api/clips/library', { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
+  if (!r?.ok) { $('libInfo').textContent = 'Liste indisponible.'; return; }
+  $('libInfo').textContent = r.clips.length ? `${r.clips.length} clip(s).` : 'Aucun clip pour l\'instant.';
+  $('lib').innerHTML = r.clips.map((c) => `<div style="border-top:1px solid var(--border);padding:.6rem 0">
+    <b>${esc(new Date(c.at).toLocaleString('fr-FR'))}</b> · ${esc(mo(c.size))} · ${esc(STATE[c.status] || STATE.unknown)}
+    ${c.link ? `<a href="${esc(c.link)}" target="_blank" rel="noopener" style="color:var(--accent)">Voir sur Discord</a>` : ''}
+    <div style="margin-top:.4rem"><button class="sec" data-play="${esc(c.id)}">▶ Regarder</button> <button class="sec" data-del="${esc(c.id)}">Supprimer la copie</button>${c.status === 'deleted' || c.status === 'unknown' ? '' : ` <button class="sec" data-delall="${esc(c.id)}">Supprimer aussi sur Discord</button>`}</div>
+    <div data-slot="${esc(c.id)}"></div></div>`).join('');
+}
+$('lib').addEventListener('click', async (e) => {
+  const play = e.target.dataset?.play, alsoDiscord = Boolean(e.target.dataset?.delall), del = e.target.dataset?.del || e.target.dataset?.delall;
+  if (play) {
+    const slot = $('lib').querySelector(`[data-slot="${play}"]`);
+    slot.innerHTML = `<video controls autoplay style="width:100%;margin-top:.5rem;border-radius:8px" src="/api/clips/file/${encodeURIComponent(play)}"></video>`;
+  } else if (del) {
+    if (!await ui.confirm('Supprimer ce clip de la bibliothèque de l\'app ? L\'original du dossier des clips reste en place.', { ok: 'Supprimer', danger: true })) return;
+    const alsoDiscord = await ui.confirm('Supprimer aussi son message dans le salon Discord ?', { ok: 'Oui, aussi sur Discord', danger: true });
+    const r = await fetch('/api/clips/delete', { method: 'POST', body: JSON.stringify({ id: del, discord: alsoDiscord }) }).then((x) => x.json());
+    ui.toast(r.ok ? 'Clip supprimé.' : (r.error || 'Suppression impossible.'), r.ok ? 'ok' : 'err');
+    loadLib();
+  }
+});
+loadLib(); setInterval(() => { if (!$('lib').querySelector('video')) loadLib(); }, 15000);
 </script>
 </body>
 </html>
