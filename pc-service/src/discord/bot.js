@@ -123,6 +123,9 @@ export class DiscordBot extends EventEmitter {
     }
     this._connecting = true;
     this.running = true;
+    // Un stop() pendant l'attente puis un nouveau start() (planificateur) ne doivent pas laisser le
+    // premier start() reprendre : deux clients Discord seraient créés, le premier jamais détruit.
+    const generation = (this._startGeneration = (this._startGeneration || 0) + 1);
     this.forced = forced;
     this._resetNight();
     this.log(`=== Démarrage du bot (${this.now().toLocaleDateString('fr-FR')}) ===`);
@@ -133,6 +136,7 @@ export class DiscordBot extends EventEmitter {
       this.jitterEndsAt = Date.now() + jitter * 1000;
       this.log(`Attente de ${jitter.toFixed(0)} s avant la connexion (anti-collision).`);
       await new Promise((r) => setTimeout(r, jitter * 1000));
+      if (generation !== this._startGeneration) return { ok: false, error: 'remplacé par un nouveau démarrage' };
       this.jitterEndsAt = 0;
       if (!this.running) { this._connecting = false; return { ok: false, error: 'arrêté pendant l\'attente' }; }
     }

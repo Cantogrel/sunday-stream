@@ -16,10 +16,11 @@ export const MIC_INPUT_NAME = process.env.MIC_INPUT_NAME || 'Micro Téléphone (
 const CALL_TIMEOUT_MS = 8000;
 
 function withTimeout(promise, ms, label) {
+  let timer;
   return Promise.race([
     promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error(`OBS: ${label} sans réponse après ${ms}ms`)), ms)),
-  ]);
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`OBS: ${label} sans réponse après ${ms}ms`)), ms); }),
+  ]).finally(() => clearTimeout(timer)); // sinon un timer de 8 s reste armé après chaque appel réussi
 }
 
 export class ObsController extends EventEmitter {

@@ -49,18 +49,20 @@ fn local_port(dir: &Path) -> u16 {
         .unwrap_or(8765)
 }
 
-fn open_log(dir: &Path) -> File {
+fn open_log(dir: &Path) -> std::io::Result<File> {
     let path = dir.join("service.log");
     if fs::metadata(&path).map(|m| m.len() > LOG_MAX_BYTES).unwrap_or(false) {
         let _ = fs::rename(&path, dir.join("service.old.log"));
     }
-    OpenOptions::new().create(true).append(true).open(path).expect("service.log")
+    // Erreur renvoyée (et non panique) : la supervision écrit spawn-error.txt et réessaie, au lieu de
+    // mourir pour toujours si le journal est momentanément verrouillé.
+    OpenOptions::new().create(true).append(true).open(path)
 }
 
 fn spawn_service(app: &AppHandle, dir: &Path) -> std::io::Result<Child> {
     let exe_dir = std::env::current_exe()?.parent().unwrap().to_path_buf();
     let sidecar = plain(app.path().resource_dir().map_err(std::io::Error::other)?.join("sidecar").join("pc-service"));
-    let log = open_log(dir);
+    let log = open_log(dir)?;
     Command::new(exe_dir.join("node.exe"))
         .arg("src/index.js")
         .current_dir(&sidecar)
