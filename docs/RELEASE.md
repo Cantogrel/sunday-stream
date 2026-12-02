@@ -32,6 +32,7 @@ live côté téléphone, confirmée côté console.
 - **Tests** : pas de CI sur les pushs ni les pull requests (supprimée le 2026-11-24, elle ralentissait tout).
   Les checks s'exécutent **en local avant chaque PR et chaque tag**, résultat cité dans la PR :
   `cd pc-service && npm test` puis `node --test desktop/test/check-size.test.js`.
+  Le workflow de release relance ces mêmes tests en premier (étape « Tests ») : un échec bloque la publication.
 
 ## Avant de tagger
 
