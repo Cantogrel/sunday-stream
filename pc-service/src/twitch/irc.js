@@ -37,6 +37,13 @@ export class TwitchChat extends EventEmitter {
   }
 
   async connect() {
+    // Deux connect() simultanés (retry du service + refresh de jeton) laissaient le premier client
+    // connecté en doublon : on déconnecte l'ancien avant de l'écraser.
+    try {
+      await this.client?.disconnect();
+    } catch {
+      // déjà déconnecté, sans importance
+    }
     this.client = this._buildClient();
 
     this.client.on('message', (channel, tags, text, self) => {
