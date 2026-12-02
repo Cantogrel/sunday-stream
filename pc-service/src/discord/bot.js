@@ -209,6 +209,7 @@ export class DiscordBot extends EventEmitter {
       return this.log('Un stream est déjà en cours sur la chaîne (verrou Discord) — pas de fenêtre.');
     }
     this.dialogOpen = true;
+    this.log('Fenêtre « Lancer le stream ? » demandée.');
     let choice = CHOICE.NO;
     try {
       choice = await this.confirm.ask();
@@ -220,6 +221,7 @@ export class DiscordBot extends EventEmitter {
 
   async _handleChoice(choice, member) {
     const name = member.displayName || member.user?.username || 'Quelqu\'un';
+    this.log(`Choix reçu de la fenêtre : ${['lancer le stream', 'juste ouvrir OBS', 'non', 'non, plus ce soir'][choice] ?? choice}.`);
     if (choice === CHOICE.STREAM) {
       const status = await this.startStream();
       if (status === 'launched') {
@@ -248,6 +250,7 @@ export class DiscordBot extends EventEmitter {
     if (this.obs.connected) return;
     const r = await launchObs();
     if (!r.ok) throw new Error(r.error);
+    this.log(`OBS lancé (${r.path}), attente de la connexion…`);
     const t0 = Date.now();
     while (Date.now() - t0 < maxWaitMs) {
       await new Promise((res) => setTimeout(res, 2000));

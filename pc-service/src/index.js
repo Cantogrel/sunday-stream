@@ -1,3 +1,4 @@
+import { noteExitReason } from './logging.js';
 import { config } from './config.js';
 import { ObsController } from './obs.js';
 import { TokenManager } from './twitch/tokenManager.js';
@@ -92,7 +93,10 @@ async function main() {
 // se ferme et le service s'arrête au lieu de rester orphelin.
 if (process.env.SUNDAY_PARENT_STDIN === '1') {
   process.stdin.resume();
-  process.stdin.on('end', () => process.exit(0));
+  process.stdin.on('end', () => {
+    noteExitReason("lien avec l'application Windows fermé (stdin)");
+    process.exit(0);
+  });
 }
 
 main().catch((err) => {
